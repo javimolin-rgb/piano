@@ -313,13 +313,24 @@ describe("deteccion de ataques", () => {
     }
 
     const onsets = pickOnsets(flux, hop / SR);
-    assert.ok(onsets.length >= times.length, `detectados ${onsets.length} de ${times.length}`);
 
-    // Cada ataque real tiene una deteccion cerca. La ventana de analisis adelanta
-    // el instante medido, asi que se compara con tolerancia generosa.
+    // Cada ataque real tiene **una** deteccion cerca, y solo una.
+    //
+    // El instante que devuelve `pickOnsets` es el comienzo de la ventana que
+    // contenia el ataque, no su centro, asi que va sistematicamente adelantado
+    // en algo menos de una ventana (2048 muestras son 46 ms) mas lo que tarde
+    // en subir el flujo. Por eso la tolerancia es de 0,12 s.
+    //
+    // Lo que de verdad comprueba esta prueba es que no haya dobles. Antes del
+    // criterio de pico, cada nota producia **dos** detecciones -- 0,174 y
+    // 0,302 para la nota de 0,2 -- y la nota se reportaba dos veces.
     for (const t of times) {
-      const near = onsets.some((o) => Math.abs(o.timeSec - t) < 0.08);
-      assert.ok(near, `sin deteccion cerca de ${t}s: ${onsets.map((o) => o.timeSec.toFixed(3))}`);
+      const near = onsets.filter((o) => Math.abs(o.timeSec - t) < 0.12);
+      assert.equal(
+        near.length,
+        1,
+        `${near.length} detecciones cerca de ${t}s: ${onsets.map((o) => o.timeSec.toFixed(3))}`,
+      );
     }
   });
 
@@ -404,8 +415,12 @@ describe("detector por microfono de punta a punta", () => {
 
   test("la latencia intrinseca es coherente con los parametros", () => {
     const det = new MicrophoneNoteDetector({ sampleRate: SR, fftSize: 4096, hopSize: 512 });
-    // Media ventana (46.4 ms) + un fotograma (11.6 ms) + transitorio (25 ms).
-    assert.ok(Math.abs(det.intrinsicLatencyMs - 83) < 2, `${det.intrinsicLatencyMs} ms`);
+    // Media ventana (46.4 ms) + un fotograma (11.6 ms). No incluye el retardo
+    // de identificacion: la marca de tiempo ya se corrige al detectar el
+    // ataque, asi que sumarlo adelantaria todas las notas.
+    assert.ok(Math.abs(det.intrinsicLatencyMs - 58) < 2, `${det.intrinsicLatencyMs} ms`);
+    // Y el retardo de identificacion se informa aparte.
+    assert.ok(det.identificationDelayMs > det.intrinsicLatencyMs);
     // Una ventana mas corta reduce la latencia.
     const fast = new MicrophoneNoteDetector({ sampleRate: SR, fftSize: 2048, hopSize: 256 });
     assert.ok(fast.intrinsicLatencyMs < det.intrinsicLatencyMs);

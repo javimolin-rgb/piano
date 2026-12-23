@@ -51,18 +51,40 @@ export interface OnsetOptions {
    *
    * Un ataque de piano no es un impulso: el martillo golpea y la energia sube
    * durante unos 20-30 ms. Sin tiempo muerto, un solo golpe genera varios
-   * ataques consecutivos. 50 ms es mas corto que la nota mas rapida que un
-   * humano toca de forma sostenida (un trino ronda las 12 notas por segundo,
-   * 83 ms por nota), asi que no se pierde nada musical.
+   * ataques consecutivos. Se midio: con 50 ms una sola nota generaba hasta
+   * tres ataques, y la nota se reportaba tres veces. Con 80 ms desaparecen,
+   * y sigue por debajo de la nota mas rapida que un humano toca de forma
+   * sostenida -- un trino ronda las 12 notas por segundo, 83 ms por nota --
+   * asi que no se pierde nada musical.
    */
   refractorySec: number;
+  /**
+   * Fraccion del pico de flujo reciente que un candidato debe alcanzar.
+   *
+   * La mediana movil es un umbral *relativo al pasado inmediato*, y eso deja
+   * un hueco durante la caida de un acorde sostenido: la energia baja en todas
+   * partes, la mediana del flujo se hunde con ella, y entonces cualquier
+   * batido entre parciales supera el 1,6 por una mediana ya minuscula. Medido
+   * sobre un acorde de Do mayor: un ataque correcto en 0,30 s y **seis**
+   * fantasmas repartidos por la caida, que inventaban notas agudas.
+   *
+   * El arreglo es exigir ademas una fraccion del pico de flujo reciente, que
+   * es un umbral relativo al *ataque de verdad* y no al silencio que lo sigue.
+   * El pico se olvida con una semivida de un segundo, para que una pieza que
+   * empieza fuerte y sigue suave no se quede sorda.
+   */
+  minPeakRatio: number;
+  /** Semivida del pico de flujo, en segundos. */
+  peakHalfLifeSec: number;
 }
 
 export const DEFAULT_ONSET_OPTIONS: OnsetOptions = {
   medianHalfWindow: 6,
   lambda: 1.6,
   delta: 1e-5,
-  refractorySec: 0.05,
+  refractorySec: 0.08,
+  minPeakRatio: 0.18,
+  peakHalfLifeSec: 1.0,
 };
 
 /**
@@ -109,14 +131,21 @@ export function pickOnsets(
   const o = { ...DEFAULT_ONSET_OPTIONS, ...options };
   const onsets: OnsetEvent[] = [];
   let lastOnsetSec = Number.NEGATIVE_INFINITY;
+  // El mismo criterio de pico que la version en vivo, para que las dos vean lo
+  // mismo: la mediana sola se hunde durante la caida de un acorde sostenido y
+  // deja pasar cualquier batido entre parciales como si fuera un ataque.
+  let peakFlux = 0;
+  const peakDecay = Math.pow(0.5, hopSec / o.peakHalfLifeSec);
 
   for (let i = 1; i < flux.length - 1; i++) {
     const value = flux[i]!;
+    peakFlux = Math.max(peakFlux * peakDecay, value);
     // Maximo local: condicion necesaria para ser un ataque.
     if (value <= flux[i - 1]! || value < flux[i + 1]!) continue;
 
     const threshold = o.delta + o.lambda * windowMedian(flux, i, o.medianHalfWindow);
     if (value < threshold) continue;
+    if (value < o.minPeakRatio * peakFlux) continue;
 
     const timeSec = i * hopSec;
     if (timeSec - lastOnsetSec < o.refractorySec) continue;
@@ -149,6 +178,8 @@ export class StreamingOnsetDetector {
   private pendingFrame = -1;
   private frame = 0;
   private lastOnsetSec = Number.NEGATIVE_INFINITY;
+  /** Pico de flujo reciente, con olvido exponencial. */
+  private peakFlux = 0;
 
   constructor(
     private readonly hopSec: number,
@@ -168,6 +199,10 @@ export class StreamingOnsetDetector {
     this.history.push(flux);
     if (this.history.length > this.historyLimit) this.history.shift();
 
+    // El pico sube al instante y baja por semivida.
+    const decay = Math.pow(0.5, this.hopSec / this.options.peakHalfLifeSec);
+    this.peakFlux = Math.max(this.peakFlux * decay, flux);
+
     let result: OnsetEvent | null = null;
 
     // Confirmacion del candidato guardado: era un pico si el flujo ya baja.
@@ -176,8 +211,10 @@ export class StreamingOnsetDetector {
         this.options.delta +
         this.options.lambda * windowMedian(this.history, this.history.length - 1, this.options.medianHalfWindow);
       const timeSec = this.pendingFrame * this.hopSec;
+      const peakGate = this.options.minPeakRatio * this.peakFlux;
       if (
         this.pendingValue >= threshold &&
+        this.pendingValue >= peakGate &&
         timeSec - this.lastOnsetSec >= this.options.refractorySec
       ) {
         result = { frameIndex: this.pendingFrame, timeSec, strength: this.pendingValue };
@@ -205,5 +242,6 @@ export class StreamingOnsetDetector {
     this.pendingValue = 0;
     this.frame = 0;
     this.lastOnsetSec = Number.NEGATIVE_INFINITY;
+    this.peakFlux = 0;
   }
 }
