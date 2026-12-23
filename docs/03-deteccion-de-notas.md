@@ -276,26 +276,117 @@ arrastraria la estimacion y el Do4 se restaria de mas, borrandolo.
 
 ## 7. El detector en vivo
 
-Mismo fundamento, presupuesto distinto. Tres tensiones que no se pueden
-satisfacer a la vez:
+Mismo fundamento, presupuesto distinto: hay que contestar mientras el alumno
+toca. Durante un tiempo este detector uso una FFT de ventana fija, y cuando por
+fin se midio tecla por tecla resulto que no servia.
 
-| | Valor con N=4096 a 44,1 kHz | Tension |
+### Lo que la FFT no podia hacer
+
+| | Teclas solas acertadas | Pares de semitonos contiguos |
 | --- | --- | --- |
-| Resolucion | 10,8 Hz | Insuficiente en La0, donde un semitono son 1,6 Hz |
-| Latencia | 93 ms | Cada duplicacion de N la duplica |
-| Salto | 11,6 ms | Mas fino que la ventana "perfecta" de 50 ms, asi que no es el cuello de botella |
+| FFT, N=4096 | 13 de 88 | 19 de 87 |
+| CQT | **72 de 88** | **71 de 87** |
 
-Se resuelven asi:
+Y los 16 que siguen fallando son exactamente la zona ciega de la ventana (MIDI
+21-36), no un error: **por encima del piso no hay ni una equivocacion**.
 
-- **El analisis de altura se dispara en el ataque**, no en cada fotograma. Un
-  ataque es un suceso raro; analizar siempre seria gastar CPU en silencio.
-- **La marca de tiempo se corrige hacia atras** media ventana, porque el ataque
-  ocurrio antes de que la ventana terminara de verlo.
-- Lo que queda —unos **83 ms** de latencia intrinseca mas lo que añada el sistema—
-  **se mide y se compensa**, no se adivina: ver la pantalla de calibracion.
-- La latencia se compensa **restandola de la marca de tiempo**, no ensanchando las
-  ventanas. Ensancharlas haria el juicio mas laxo; restarla lo deja igual de
-  estricto pero bien centrado.
+El motivo es geometrico. El lobulo principal de una ventana de Hann de 4096
+muestras a 44,1 kHz mide +-21,5 Hz, y un semitono en Do4 mide 15,6. Una nota
+sola mancha a sus dos vecinas mas de lo que las separa: la informacion para
+distinguirlas ya no esta en el espectro, y ningun umbral la recupera.
+
+Alargar la ventana tampoco. Se midio, y **empeora**:
+
+| N | 4096 | 8192 | 16384 | 32768 |
+| --- | --- | --- | --- | --- |
+| Teclas acertadas | 13/88 | 9/88 | 5/88 | 1/88 |
+
+Una ventana fija larga da una resolucion temporal pesima en el agudo a la vez
+que sigue sin dar la suficiente en el grave. La CQT no tiene ese problema
+porque le da a cada bin su propia ventana, y es la misma que usa el servicio de
+transcripcion -- mismo Q, mismo tope, mismo piso de 69 Hz -- a proposito: un
+algoritmo medido, no dos.
+
+### El umbral que rechazaba notas de verdad
+
+El criterio de faldon espectral valia 0,9, heredado del modelo sobre FFT. Eso
+rechazaba pares **reales**: dos semitonos que difieren un 14 %, cosa corriente,
+no pasaban. Medido sobre los bins estrechos de la CQT:
+
+| | Fuerza de la nota mas floja respecto de la otra |
+| --- | --- |
+| Faldon de una nota sola | como mucho **1,4 %** |
+| Par de semitonos real | nunca menos del **98 %** |
+
+Dos ordenes de magnitud entre una cosa y la otra. El optimo esta en **0,12**, y
+ademas deja sitio para que una de las dos notas suene ocho veces mas floja.
+
+El servicio de transcripcion usa 0,9 para esto mismo, y la diferencia es
+deliberada: alli se analiza la grabacion entera, apagados incluidos, y al
+soltar una tecla la nota cambia de amplitud dentro de la ventana -- modular una
+sinusoide es ensancharla -- asi que el faldon llega al 60 % del pico durante
+unos 100 ms. Aqui solo se analiza la ventana del ataque, donde eso no pasa.
+Cada uno esta en su optimo medido; traer uno al otro empeora los dos.
+
+### Dos pasadas por ataque
+
+El atomo de la CQT de un Do5 dura 98 ms; el de un La2, 467. No se puede esperar
+a lo segundo para contestar a lo primero. Medido tecla por tecla, hace falta
+**el 0,75 del atomo** para identificar bien, y esa fraccion es casi constante en
+todo el teclado.
+
+| Pasada | Cuando | Que resuelve |
+| --- | --- | --- |
+| Primera | 160 ms tras el ataque | De la mitad del teclado para arriba |
+| Segunda | 600 ms tras el ataque | El grave, si la primera lo dejo pendiente |
+
+Si llega otro ataque antes de que a uno le toque su pasada, se resuelve
+mirando la ventana que termina **justo antes** del ataque nuevo: contiene la
+nota anterior entera y nada de la siguiente. Eso es lo que permite seguir un
+trino a 0,14 s por nota.
+
+### La octava simultanea, y lo que no se pudo
+
+Dos notas a una octava no son separables en un fotograma estatico: el segundo
+parcial de la de abajo cae exactamente donde esta el fundamental de la de
+arriba. Se midieron tres vias y ninguna separa:
+
+| Via | Resultado |
+| --- | --- |
+| Residuo en el fundamental | Octavas reales 0,063-0,444; fantasmas 0,039-0,096. Se solapan |
+| Observado contra predicho | Reales 1,00-1,69; fantasmas 1,00-1,20, con la mediana **mas alta** |
+| Ajuste conjunto no negativo | Recupera dos octavas e inventa un Do3 en un Do mayor llano |
+
+No es cuestion de afinar un umbral: la informacion no esta ahi. Donde si esta
+es en el **ataque**. Analizando la energia incremental -- lo que ha aparecido
+desde justo antes del golpe -- una nota nueva se oye por encima de otra que ya
+sonaba, octava incluida, 6 de 6 medido. Y es justo la pregunta que le interesa
+al modo espera: no que esta sonando, sino que acaba de tocar el alumno.
+
+### Cuatro fallos en la deteccion de ataques
+
+Ninguno se veia sin medir:
+
+| Sintoma | Causa |
+| --- | --- |
+| Una nota en 0,30 s se detectaba en 0,68 | El flujo solo se pasaba al detector por encima del umbral de ruido, asi que en silencio no acumulaba historia y la mediana subia con la primera nota |
+| Con fftSize 8192 no se detectaba **ningun** ataque | La ventana de la mediana era un numero fijo de fotogramas, pero la subida de un ataque dura lo que dure la FFT. Con 4096 funcionaba por un fotograma de margen |
+| Un acorde sostenido generaba seis ataques fantasma al caer | La mediana se hunde con la energia y cualquier batido entre parciales la supera. Se exige ademas una fraccion del pico de flujo reciente |
+| Cada nota producia dos detecciones | La prueba anterior pasaba porque la segunda caia dentro de la tolerancia |
+
+### Latencias, que son dos y no una
+
+| | |
+| --- | --- |
+| Latencia de fechado | **58 ms**: media ventana mas un fotograma |
+| Retardo de identificacion | **160 ms** en la primera pasada, 600 en la segunda |
+
+Son cosas distintas y conviene no sumarlas. La primera es cuanto se equivoca la
+marca de tiempo; la segunda, cuanto tarda la app en enterarse. La marca ya se
+corrige al detectar el ataque, asi que sumarle el retardo de identificacion
+adelantaria todas las notas 160 ms. Lo que se compensa con la calibracion es la
+primera; la segunda solo se nota en cuanto tarda en encenderse la tecla en
+pantalla.
 
 Y el microfono se abre con los tres procesados del navegador **desactivados**:
 
@@ -304,6 +395,20 @@ echoCancellation: false,   // pensada para la voz; se come los armonicos
 noiseSuppression: false,   // idem
 autoGainControl: false,    // falsea la dinamica, y con ella la velocidad
 ```
+
+### De punta a punta
+
+| Caso | Resultado |
+| --- | --- |
+| Una nota | 0,30 s -> [60] |
+| Escala de cinco | cada una, en su momento |
+| Semitonos seguidos | 64, 65, 66, sin confundir vecinas |
+| Acorde | 0,30 s -> [60, 64, 67], un solo ataque |
+| Aguda (Do6) y grave (La2) | cada una, la grave en la segunda pasada |
+| Trino a 0,14 s por nota | 72, 74, 72, 74 |
+| Ruido blanco puro | ninguna nota |
+
+Siete de siete. Antes de la CQT, cero de siete.
 
 ---
 
@@ -342,3 +447,42 @@ la propia prueba.
   pisado.
 - **`OnsetsAndFramesModel` no trae pesos** y falla diciendolo, en vez de
   degradarse en silencio.
+
+
+---
+
+## 9. Transcribir sin servidor
+
+El servicio de Python vive en `127.0.0.1`, y en un iPad no hay ningun
+127.0.0.1: la app instalada en la pantalla de inicio no tiene detras ningun
+servidor. Sin algo que lo supla, importar una cancion -- lo primero que hace
+quien abre la app -- solo funcionaria en el portatil de quien la escribio.
+
+Asi que el mismo algoritmo esta portado a TypeScript en `packages/dsp`: misma
+CQT, misma saliencia explicada con sus cuatro criterios, misma regla de
+decodificacion. No es una version descafeinada; es el modelo espectral del
+servicio compilado a otra maquina. Una cancion de cinco segundos se resuelve en
+0,7, y el trabajo se trocea para no congelar la pantalla.
+
+Portarlo destapo cinco defectos que el servicio tambien tenia, y que ahora
+estan arreglados en los dos sitios:
+
+| Defecto | Sintoma | Arreglo |
+| --- | --- | --- |
+| El criterio de tonalidad descarta el ataque | El martillo es ruido de banda ancha durante 20 ms: la concentracion cae a 14 frente a un umbral de 20. La saliencia caia a cero en mitad de la subida y **cada acorde se detectaba dos veces**, 140 ms aparte | Un fotograma rodeado de musica no es ruido, por repartida que tenga la energia: se analiza igual. El criterio sigue filtrando lo que debe, que es ruido **sostenido** |
+| Agujeros de un fotograma | La cancelacion resuelve cada fotograma por su cuenta, y en uno suelto acepta una octava inferior fantasma que explica la nota real como parcial suyo. El Do4 de un acorde desaparecia a los 0,383 s y volvia a los 0,395 | Mediana de tres fotogramas. Una nota no deja de sonar 11 ms para volver |
+| Fantasmas de octava | El fundamental de la de arriba cae donde el segundo parcial de la de abajo | Se exige subida de energia **cruda** en el ataque: lo que no trae energia nueva no lo ha puesto un martillo |
+| Rama de permanencia lineal | Una sigmoide lineal no cubre los 48 dB de un piano. Con melodia forte y acompanamiento piano -- la textura mas corriente que hay -- **desaparecia la mano izquierda entera** | En decibelios, con 20 dB de anchura |
+| Rama de ataques solo absoluta | El repique de un bajo flojo bajo una melodia fuerte no alcanza nunca el umbral, porque el ataque de la melodia vale cien veces mas | Se mide la subida de dos maneras y vale cualquiera: la absoluta reconoce la primera nota de una frase, que nace del silencio; la relativa al nivel previo reconoce el repique |
+
+Medidos los dos con **las mismas ondas** -- 16 casos sintetizados una vez y
+escritos a disco, leidos por ambos, 82 notas:
+
+| | Halladas | De mas |
+| --- | --- | --- |
+| Servicio, antes | 72/82 | 1 |
+| Servicio, ahora | **78/82** | 1 |
+| Navegador | **77/82** | 1 |
+
+Ni uno de los dos inventa una sola nota a partir de ruido blanco ni de
+silencio.

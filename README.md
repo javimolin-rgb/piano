@@ -101,17 +101,22 @@ cosa.
 | Paquete | Que es |
 | --- | --- |
 | `packages/core` | El nucleo musical: alturas, cuantizacion, manos, digitacion, acordes, secciones, arreglo, emparejador y motor de practica. Sin DOM, sin audio: una maquina de estados pura que se puede simular entera en una prueba. |
-| `packages/dsp` | La escucha en vivo: FFT, deteccion de ataques, extraccion polifonica de alturas, detector de microfono, puente MIDI, calibracion y sintesis. |
+| `packages/dsp` | La escucha en vivo: transformada de Q constante, deteccion de ataques, extraccion polifonica de alturas, detector de microfono, puente MIDI, calibracion y sintesis. Tambien transcribe una grabacion entera, para que la app funcione donde no hay servidor. |
 | `packages/app` | La aplicacion: biblioteca, importacion, piano roll, teclado, marcador, controles y calibracion. |
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 195 pruebas
+npm install && npm run build && npm test     # 253 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
 cd services/transcription && pip install -e . && python -m pytest   # 78 pruebas
 python -m anything_piano.server               # el servicio, en el puerto 8765
 ```
+
+La app esta publicada en **https://javimolin-rgb.github.io/piano/** y se puede
+anadir a la pantalla de inicio de una tableta: abre sin barra del navegador,
+funciona sin red y transcribe en el propio dispositivo cuando no hay servicio
+al que llamar.
 
 ### Documentacion a fondo
 
@@ -243,6 +248,46 @@ Sloboda, Clarke, Raekallio y Desain (1997)**: su Tabla 1 esta transcrita
 literalmente del articulo y sus doce reglas implementadas una a una. Esta contado
 en [05 — Digitacion](docs/05-digitacion.md), con la unica extension propia
 —necesaria para acordes, que el articulo no cubre— marcada como tal.
+
+---
+
+## Lo que se midio
+
+Nada de lo que sigue es una estimacion. Cada numero sale de una bateria de
+casos sinteticos con la verdad conocida, y hay una prueba que lo fija para que
+se note si cambia.
+
+### Oir el piano de verdad
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| Teclas solas identificadas exactamente | 13/88 | **72/88** |
+| Pares de semitonos contiguos separados | 19/87 | **71/87** |
+| Bateria de punta a punta | 0/7 | **7/7** |
+| Ataques de mas por nota | hasta 3 | **0** |
+| Notas inventadas a partir de ruido blanco | — | **0** |
+
+Las 16 teclas que fallan son exactamente la zona ciega documentada de la
+ventana (MIDI 21-36). Por encima de ese piso no hay ni una equivocacion.
+
+### Transcribir una grabacion
+
+16 casos, 82 notas, las **mismas ondas** para los dos caminos:
+
+| | Halladas | De mas |
+| --- | --- | --- |
+| Servicio de Python | **78/82** | 1 |
+| Navegador | **77/82** | 1 |
+
+### Convertirla en cancion tocable
+
+Cuatro piezas de mano conocida, 40 notas:
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| Notas en su sitio | 40/40 | 40/40 |
+| Notas en su mano | 24/40 | **40/40** |
+| Tempos correctos | 3/4 | **4/4** |
 
 ---
 
