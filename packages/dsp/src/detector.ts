@@ -198,6 +198,17 @@ export class MicrophoneNoteDetector {
    * ademas el buffer del sistema de audio; este valor sirve de punto de partida
    * y de comprobacion de cordura.
    */
+  /**
+   * Cuanto audio necesita para resolver esa nota, en segundos.
+   *
+   * La app lo usa para saber cuanto tiempo dar por sonando una nota oida: un
+   * piano no manda "tecla suelta" como el MIDI, asi que hay que decidirlo por
+   * tiempo, y la escala natural de esa decision es la del propio analisis.
+   */
+  windowSecFor(midi: number): number {
+    return this.pitch.windowSecFor(midi);
+  }
+
   get intrinsicLatencyMs(): number {
     const { fftSize, hopSize, sampleRate } = this.options;
     const halfWindow = fftSize / 2 / sampleRate;

@@ -135,6 +135,17 @@ export class CqtPitchAnalyser {
     return this.cqt.fftSize / this.sampleRate;
   }
 
+  /**
+   * Cuanto audio necesita para resolver **esa** nota, en segundos.
+   *
+   * Es el atomo de la CQT en esa zona del teclado: Q periodos de su
+   * fundamental. Vale 98 ms en Do5 y 467 en La2, y esa diferencia de casi
+   * cinco veces es justo lo que obliga a analizar en dos pasadas.
+   */
+  windowSecFor(midi: number): number {
+    return this.cqt.q / midiToFreq(midi, this.cqt.options.a4);
+  }
+
   /** Tecla mas grave cuyo fundamental la ventana resuelve. */
   get floorKey(): number {
     return this.cqt.floorKey;

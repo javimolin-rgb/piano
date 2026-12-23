@@ -157,6 +157,7 @@ export function useNoteInput(options: NoteInputOptions) {
     let node: AudioWorkletNode | null = null;
     let cancelled = false;
     let workletUrl: string | null = null;
+    let releaseTimers: Map<number, ReturnType<typeof setTimeout>> | null = null;
 
     (async () => {
       try {
@@ -228,6 +229,42 @@ export function useNoteInput(options: NoteInputOptions) {
          */
         let detectorEpochSessionSec: number | null = null;
 
+        /**
+         * Un piano no avisa de que se ha soltado una tecla.
+         *
+         * El MIDI manda un mensaje al soltar; el aire no. Y sin nada que lo
+         * supla, cada nota oida se quedaba encendida para siempre: a los dos
+         * minutos de tocar, el teclado de la pantalla estaba entero iluminado y
+         * el motor creia que el alumno tenia las diez notas pulsadas a la vez.
+         *
+         * Averiguarlo de verdad -- mirar si la tecla sigue sonando -- costaria
+         * analizar continuamente, y el detector analiza solo en los ataques
+         * justamente para no hacerlo. Asi que se suelta por tiempo, y el tiempo
+         * sale del propio detector: su ventana de analisis es el atomo de la
+         * CQT en esa zona del teclado, 98 ms en Do5 y 467 en La2, que es
+         * exactamente la escala a la que esa nota deja de dar evidencia fresca.
+         * Tres de esos atomos, con medio segundo de suelo para que una nota
+         * suelta no parpadee.
+         *
+         * Es una aproximacion y se dice: una nota muy corta se vera encendida
+         * mas de lo que sono. Lo que no pasa es lo de antes, que era quedarse
+         * encendida para siempre.
+         */
+        const sueltas = new Map<number, ReturnType<typeof setTimeout>>();
+        const soltarMasTarde = (midi: number): void => {
+          const pendiente = sueltas.get(midi);
+          if (pendiente !== undefined) clearTimeout(pendiente);
+          const holdSec = Math.max(0.5, 3 * detector.windowSecFor(midi));
+          sueltas.set(
+            midi,
+            setTimeout(() => {
+              sueltas.delete(midi);
+              latest.current.onNoteOff?.(midi);
+            }, holdSec * 1000),
+          );
+        };
+        releaseTimers = sueltas;
+
         node.port.onmessage = (event: MessageEvent<Float32Array>) => {
           const block = event.data;
 
@@ -258,6 +295,7 @@ export function useNoteInput(options: NoteInputOptions) {
               timeSec: detectorEpochSessionSec + detected.timeSec,
               source: InputSource.Microphone,
             });
+            soltarMasTarde(detected.midi);
           }
         };
 
@@ -287,6 +325,15 @@ export function useNoteInput(options: NoteInputOptions) {
       stream?.getTracks().forEach((track) => track.stop());
       void context?.close();
       if (workletUrl) URL.revokeObjectURL(workletUrl);
+      // Al cerrar el microfono se sueltan las notas que quedasen sonando: si no,
+      // se quedan encendidas en el teclado despues de apagarlo.
+      if (releaseTimers) {
+        for (const [midi, timer] of releaseTimers) {
+          clearTimeout(timer);
+          latest.current.onNoteOff?.(midi);
+        }
+        releaseTimers.clear();
+      }
     };
   }, [options.enableMicrophone, options.a4]);
 

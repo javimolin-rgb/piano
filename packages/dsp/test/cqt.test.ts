@@ -261,3 +261,23 @@ describe("detector de punta a punta", () => {
     assert.ok(det.identificationDelayMs > det.intrinsicLatencyMs);
   });
 });
+
+describe("cuanto dura la evidencia de cada nota", () => {
+  test("la ventana de una nota es el atomo de la CQT en su zona", () => {
+    const d = new MicrophoneNoteDetector({ sampleRate: 44100 });
+    // Q periodos del fundamental: casi cinco veces mas largo en La2 que en Do5,
+    // que es justo lo que obliga a identificar en dos pasadas.
+    assert.ok(Math.abs(d.windowSecFor(72) - 0.098) < 0.005, `${d.windowSecFor(72)}`);
+    assert.ok(Math.abs(d.windowSecFor(45) - 0.468) < 0.01, `${d.windowSecFor(45)}`);
+    // Monotona y decreciente: cuanto mas aguda, antes se sabe.
+    for (let m = 22; m <= 108; m++) {
+      assert.ok(d.windowSecFor(m) < d.windowSecFor(m - 1), `MIDI ${m}`);
+    }
+  });
+
+  test("no depende de la frecuencia de muestreo", () => {
+    const a = new MicrophoneNoteDetector({ sampleRate: 44100 });
+    const b = new MicrophoneNoteDetector({ sampleRate: 48000 });
+    assert.ok(Math.abs(a.windowSecFor(60) - b.windowSecFor(60)) < 1e-9);
+  });
+});
