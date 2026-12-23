@@ -156,6 +156,15 @@ export function PlayerScreen(props: PlayerScreenProps) {
             {currentSection ? ` · ${currentSection.label}` : ""}
             {currentChord ? ` · ${currentChord}` : ""}
           </p>
+          {/*
+            Al importar buscando por nombre, la grabacion la eligio el
+            descargador quedandose con el primer resultado. Se ensena cual fue
+            para que, si la partitura no se parece a lo que uno esperaba, se vea
+            el motivo en vez de quedar la duda.
+          */}
+          {song.meta.source.resolvedTitle ? (
+            <p className="player-origen">de «{song.meta.source.resolvedTitle}»</p>
+          ) : null}
         </div>
         <div className="player-actions">
           <button type="button" className={useMic ? "ghost on" : "ghost"} onClick={() => setUseMic((v) => !v)}>

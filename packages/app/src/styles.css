@@ -328,3 +328,57 @@ canvas {
     min-height: 44px;
   }
 }
+
+/* -- Buscar una cancion por su nombre ---------------------------------- */
+
+.resultados { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .5rem; }
+
+.resultado {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .75rem;
+  align-items: center;
+  padding: .6rem;
+  border: 1px solid var(--line, #2a2a33);
+  border-radius: .6rem;
+  background: var(--panel-2, rgba(255, 255, 255, .03));
+}
+
+.resultado-datos { display: grid; gap: .15rem; min-width: 0; }
+/* El titulo y el interprete no parten la tarjeta en dos lineas por ser largos. */
+.resultado-datos > strong, .resultado-datos > .muted {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.resultado-datos > .muted { color: var(--muted); font-size: .85rem; }
+
+.plataformas {
+  list-style: none; display: flex; flex-wrap: wrap; gap: .35rem;
+  margin: .25rem 0 0; padding: 0;
+}
+.plataformas a {
+  display: inline-block;
+  padding: .2rem .5rem;
+  border: 1px solid var(--line, #2a2a33);
+  border-radius: 999px;
+  font-size: .78rem;
+  text-decoration: none;
+  color: var(--text, inherit);
+}
+.plataformas a:hover, .plataformas a:focus-visible { border-color: var(--accent, #6aa9ff); }
+
+.busqueda-directa { margin-top: .75rem; }
+.busqueda-directa > .muted { margin: 0 0 .35rem; font-size: .85rem; }
+
+/* Con el dedo, en una tableta: la tarjeta se apila y todo se puede pulsar. */
+@media (max-width: 560px), (pointer: coarse) {
+  .resultado { grid-template-columns: 1fr; }
+  .resultado > button { min-height: 44px; }
+  .plataformas a { padding: .45rem .7rem; font-size: .85rem; }
+}
+
+.player-origen {
+  margin: .1rem 0 0;
+  color: var(--muted);
+  font-size: .75rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

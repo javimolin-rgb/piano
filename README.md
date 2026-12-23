@@ -106,10 +106,10 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 253 pruebas
+npm install && npm run build && npm test     # 273 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
-cd services/transcription && pip install -e . && python -m pytest   # 78 pruebas
+cd services/transcription && pip install -e . && python -m pytest   # 90 pruebas
 python -m anything_piano.server               # el servicio, en el puerto 8765
 ```
 
@@ -136,7 +136,38 @@ al que llamar.
 
 ### 1. Que pasa cuando se importa una cancion
 
-Ocho etapas, en este orden, y el orden importa:
+Antes de las ocho etapas hay una anterior que el producto real no tiene y que
+aqui hacia falta: **encontrar la cancion**. Quien abre "importar" tiene en la
+cabeza una cancion, no un archivo ni una URL. Se escribe el nombre y se busca.
+
+La busqueda tiene dos capas, y la de abajo no depende de nadie:
+
+- Los **enlaces a cada plataforma** se construyen aqui mismo, porque una
+  busqueda de YouTube es una URL con el texto dentro. Aunque el catalogo este
+  caido, limitando o haya cambiado de politica, la pantalla sigue haciendo lo
+  que se le pide.
+- Encima, cuando contesta, un **catalogo** ofrece las versiones concretas. Con
+  el titulo y el interprete canonicos los enlaces aciertan: "Clair de Lune
+  Walter Gieseking" encuentra esa grabacion, "clair de lune" a secas encuentra
+  cualquier cosa.
+
+El catalogo es MusicBrainz, y la eleccion se midio desde un navegador de
+verdad, que es la unica prueba que vale para una pagina estatica:
+
+| | |
+| --- | --- |
+| API de datos de YouTube, Spotify | Piden clave, y una clave en el paquete que descarga el navegador es publica |
+| `itunes.apple.com` | **403** a cualquier navegador; con agente de iPad redirige a `musics://` para abrir su app, que un `fetch` no puede seguir. Desde `curl` contesta 200, que es justo la trampa |
+| Deezer | No manda cabeceras de otro origen: "failed to fetch" |
+| **MusicBrainz** | **200**, con `access-control-allow-origin: *` |
+
+Con el servicio en marcha, elegir una version la trae y la transcribe sin que
+nadie copie una URL: `yt-dlp` resuelve `ytsearch1:` por su cuenta. Como la
+grabacion la elige el, el reproductor ensena **cual** acabo usando. Sin
+servicio -- una tableta -- quedan los enlaces, porque ninguna plataforma deja
+que una pagina se descargue su audio, y eso no se arregla con mas codigo.
+
+Luego, las ocho etapas, en este orden, y el orden importa:
 
 1. **Resolver la fuente.** Un archivo se lee; un enlace se descarga con `yt-dlp`.
    El dominio se compara contra el *host*, no como subcadena de la URL: buscar

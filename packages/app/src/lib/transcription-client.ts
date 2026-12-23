@@ -65,6 +65,9 @@ export function parseTranscription(payload: unknown): TranscriptionResult {
         })
       : [],
     model: typeof raw.model === "string" ? raw.model : "desconocido",
+    // Solo viene cuando se busco por nombre: dice que video acabo usando
+    // `yt-dlp`, que no lo eligio el usuario.
+    resolvedTitle: typeof raw.resolvedTitle === "string" ? raw.resolvedTitle : undefined,
   };
 }
 

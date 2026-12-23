@@ -127,3 +127,94 @@ def test_modo_asincrono(base_url, wav_bytes):
 def test_trabajo_inexistente(base_url):
     status, _ = get(f"{base_url}/jobs/noexiste")
     assert status == 404
+
+
+# -- Llamadas desde el navegador -------------------------------------------
+#
+# La app corre en un puerto y el servicio en otro, asi que para el navegador son
+# origenes distintos: sin las cabeceras que lo admiten, bloquea la llamada
+# entera. Esto no se veia probando con `urllib`, que no aplica esa regla, y por
+# eso el camino del navegador al servicio estuvo roto sin que ninguna prueba lo
+# dijera.
+
+
+def _cabeceras(url, headers, method="GET"):
+    """Hace una peticion y devuelve `(codigo, cabeceras)`."""
+    request = urllib.request.Request(url, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status, dict(response.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers)
+
+
+def test_una_pagina_local_puede_llamar(base_url):
+    code, headers = _cabeceras(f"{base_url}/health", {"Origin": "http://localhost:5173"})
+    assert code == 200
+    assert headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+    # Para que una cache intermedia no le sirva a un origen la respuesta de otro.
+    assert "Origin" in (headers.get("Vary") or "")
+
+
+def test_el_puerto_no_importa_mientras_sea_local(base_url):
+    for origen in ("http://localhost:4173", "http://127.0.0.1:8080", "http://localhost"):
+        _, headers = _cabeceras(f"{base_url}/health", {"Origin": origen})
+        assert headers.get("Access-Control-Allow-Origin") == origen, origen
+
+
+def test_una_pagina_de_internet_no_puede_llamar(base_url):
+    """Escuchar en 127.0.0.1 no esconde el servicio.
+
+    Cualquier pagina que el usuario tenga abierta puede llamar a 127.0.0.1. Si
+    se admitiera cualquier origen, una pagina cualquiera podria hacer que su
+    ordenador descargue y transcodifique lo que ella diga.
+    """
+    code, headers = _cabeceras(f"{base_url}/health", {"Origin": "https://ejemplo.com"})
+    # La peticion se contesta -- en /health no hay nada que ocultar -- pero sin
+    # el permiso, que es lo que hace que el navegador no se la entregue.
+    assert code == 200
+    assert "Access-Control-Allow-Origin" not in headers
+
+
+def test_la_comprobacion_previa_del_navegador_se_contesta(base_url):
+    """La dispara el propio navegador al ver `Content-Type: application/json`."""
+    code, headers = _cabeceras(
+        f"{base_url}/transcribe-link",
+        {
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type, prefer",
+        },
+        method="OPTIONS",
+    )
+    assert code == 204
+    assert headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+    assert "POST" in headers.get("Access-Control-Allow-Methods", "")
+    permitidas = headers.get("Access-Control-Allow-Headers", "").lower()
+    # Las dos que manda la app; sin ellas el navegador corta antes de preguntar.
+    assert "content-type" in permitidas and "prefer" in permitidas
+
+
+def test_la_comprobacion_previa_de_un_origen_ajeno_se_rechaza(base_url):
+    code, _ = _cabeceras(
+        f"{base_url}/transcribe-link",
+        {"Origin": "https://ejemplo.com", "Access-Control-Request-Method": "POST"},
+        method="OPTIONS",
+    )
+    assert code == 403
+
+
+def test_un_origen_extra_se_puede_admitir_a_proposito():
+    """Para servir la app desde otro equipo de la red local."""
+    httpd = serve(port=0, allow_origins=("http://mi-equipo:5173",))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/health"
+        _, headers = _cabeceras(url, {"Origin": "http://mi-equipo:5173"})
+        assert headers.get("Access-Control-Allow-Origin") == "http://mi-equipo:5173"
+        _, otras = _cabeceras(url, {"Origin": "http://otro-equipo:5173"})
+        assert "Access-Control-Allow-Origin" not in otras
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

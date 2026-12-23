@@ -30,6 +30,7 @@ import uuid
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -90,20 +91,78 @@ def _transcribe_bytes(payload: bytes, config: TranscriptionConfig) -> dict[str, 
     return result.to_dict()
 
 
+def _is_local_origin(origin: str) -> bool:
+    """Decide si un origen es una pagina abierta en este mismo ordenador.
+
+    La app corre en un puerto (5173 en desarrollo, otro en una vista previa o en
+    un servidor estatico cualquiera) y el servicio en otro, asi que para el
+    navegador son **origenes distintos** y bloquea las llamadas salvo que el
+    servicio diga que las admite. Sin eso, la app nunca ha podido hablar con el
+    servicio desde un navegador: funcionaba desde `curl` y desde la linea de
+    ordenes, que es justo donde se probo.
+
+    Que se admita cualquier origen seria otra cosa. Este servicio escucha en
+    127.0.0.1, pero eso no lo esconde: **cualquier pagina web** que el usuario
+    tenga abierta puede llamar a 127.0.0.1. Con `*`, una pagina cualquiera
+    podria hacer que el ordenador del usuario descargue y transcodifique lo que
+    ella diga. Por eso solo se admiten origenes locales, que son paginas suyas.
+    """
+    host = (urlparse(origin).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1", "[::1]")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "AnythingPianoTranscription/0.1"
     store: JobStore
     config: TranscriptionConfig
+    #: Origenes admitidos ademas de los locales. Vacio por defecto.
+    extra_origins: tuple[str, ...] = ()
 
     # -- utilidades ------------------------------------------------------
+
+    def _allowed_origin(self) -> str | None:
+        """El origen de la peticion, si se le admite; `None` si no."""
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        if origin in self.extra_origins or _is_local_origin(origin):
+            return origin
+        return None
+
+    def _send_cors(self) -> None:
+        origin = self._allowed_origin()
+        if origin is None:
+            return
+        self.send_header("Access-Control-Allow-Origin", origin)
+        # El origen admitido depende de la cabecera `Origin`, asi que una cache
+        # intermedia no puede servirle a un origen la respuesta de otro.
+        self.send_header("Vary", "Origin")
 
     def _send(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self._send_cors()
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        """Comprobacion previa del navegador.
+
+        Se dispara sola: mandar `Content-Type: application/json` o la cabecera
+        `Prefer` -- las dos las manda la app -- convierte la peticion en una que
+        el navegador consulta antes de hacer.
+        """
+        if self._allowed_origin() is None:
+            self._send(HTTPStatus.FORBIDDEN, {"error": "origen no admitido"})
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Prefer")
+        self.send_header("Access-Control-Max-Age", "600")
+        self._send_cors()
+        self.end_headers()
 
     def _read_body(self) -> bytes:
         length = int(self.headers.get("Content-Length") or 0)
@@ -176,6 +235,13 @@ def _transcribe_link(locator: str, config: TranscriptionConfig) -> dict[str, Any
     result = transcribe(signal, sample_rate=22050, config=config)
     payload = result.to_dict()
     payload["sourceKind"] = source.kind.value
+    # Con una busqueda por nombre el usuario no eligio el video: lo eligio
+    # `yt-dlp` quedandose con el primer resultado. Se devuelve cual fue para
+    # que la pantalla pueda ensenarlo y el usuario sepa si acerto.
+    if source.resolved_title:
+        payload["resolvedTitle"] = source.resolved_title
+    if source.query:
+        payload["query"] = source.query
     return payload
 
 
@@ -188,9 +254,28 @@ def _run_job(job: Job, work: Any) -> None:
         job.state = "failed"
 
 
-def serve(port: int = 8765, host: str = "127.0.0.1") -> ThreadingHTTPServer:
-    """Levanta el servidor y lo devuelve sin bloquear."""
-    handler = type("BoundHandler", (Handler,), {"store": JobStore(), "config": TranscriptionConfig()})
+def serve(
+    port: int = 8765,
+    host: str = "127.0.0.1",
+    *,
+    allow_origins: tuple[str, ...] = (),
+) -> ThreadingHTTPServer:
+    """Levanta el servidor y lo devuelve sin bloquear.
+
+    :param allow_origins: origenes admitidos ademas de los locales. Hace falta
+        solo si la app se sirve desde otro sitio; una pagina `https` no puede
+        llamar a este servicio de todas formas, porque el navegador no deja
+        mezclar `https` con `http`.
+    """
+    handler = type(
+        "BoundHandler",
+        (Handler,),
+        {
+            "store": JobStore(),
+            "config": TranscriptionConfig(),
+            "extra_origins": tuple(allow_origins),
+        },
+    )
     return ThreadingHTTPServer((host, port), handler)
 
 
@@ -198,9 +283,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="anything-piano-server")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        metavar="ORIGEN",
+        help=(
+            "origen admitido ademas de los locales, p.ej. http://mi-equipo:5173. "
+            "Se puede repetir."
+        ),
+    )
     args = parser.parse_args(argv)
 
-    httpd = serve(args.port, args.host)
+    httpd = serve(args.port, args.host, allow_origins=tuple(args.allow_origin))
     print(f"escuchando en http://{args.host}:{args.port}")
     try:
         httpd.serve_forever()

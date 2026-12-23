@@ -32,7 +32,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -64,6 +64,15 @@ _HOSTS: dict[SourceKind, tuple[str, ...]] = {
 
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
+#: Prefijo de una busqueda por nombre, en vez de un enlace concreto.
+#:
+#: Quien quiere tocar una cancion sabe su nombre, no su URL. Obligarle a salir
+#: a buscarla, copiar el enlace y volver es trabajo que puede hacer `yt-dlp`,
+#: que resuelve `ytsearch1:` por su cuenta. Se escribe `ytsearch:` sin numero
+#: porque el numero lo pone esta capa: pedir mas de un resultado seria
+#: descargar varios videos para tirar todos menos uno.
+_SEARCH_PREFIX = "ytsearch:"
+
 
 class IngestError(RuntimeError):
     """La fuente no se pudo convertir en audio."""
@@ -74,12 +83,26 @@ class Source:
     """Una fuente ya clasificada."""
 
     kind: SourceKind
-    #: Ruta en disco si es una subida, URL si es un enlace.
+    #: Ruta en disco si es una subida, URL si es un enlace, texto si es una
+    #: busqueda.
     locator: str
+    #: Texto buscado, si la fuente era una busqueda por nombre.
+    query: str | None = None
+    #: Titulo de lo que se acabo descargando.
+    #:
+    #: Con una busqueda, el usuario no eligio el video: lo eligio `yt-dlp`
+    #: quedandose con el primer resultado. Decirle cual es la diferencia entre
+    #: que pueda comprobarlo y que tenga que adivinarlo cuando la
+    #: transcripcion no se parece a lo que esperaba.
+    resolved_title: str | None = None
 
     @property
     def is_link(self) -> bool:
         return self.kind is not SourceKind.AUDIO_UPLOAD
+
+    @property
+    def is_search(self) -> bool:
+        return self.query is not None
 
 
 def classify(locator: str) -> Source:
@@ -92,6 +115,12 @@ def classify(locator: str) -> Source:
     text = locator.strip()
     if not text:
         raise IngestError("la fuente esta vacia")
+
+    if text.lower().startswith(_SEARCH_PREFIX):
+        query = text[len(_SEARCH_PREFIX):].strip()
+        if not query:
+            raise IngestError("la busqueda esta vacia")
+        return Source(SourceKind.YOUTUBE, text, query=query)
 
     if _URL_RE.match(text):
         from urllib.parse import urlparse
@@ -143,15 +172,21 @@ def resolve(
 
     with tempfile.TemporaryDirectory(prefix="anything-piano-") as tmp:
         target = Path(tmp) / "audio.%(ext)s"
+        # Con una busqueda se le pide a `yt-dlp` el primer resultado; con un
+        # enlace, el enlace tal cual.
+        locator = f"ytsearch1:{source.query}" if source.is_search else source.locator
         try:
-            subprocess.run(
+            completed = subprocess.run(
                 [
                     tool,
                     "--no-playlist",
                     "--extract-audio",
                     "--audio-format", "wav",
                     "--output", str(target),
-                    source.locator,
+                    # Imprime el titulo de lo que descarga, para poder
+                    # devolverselo a quien busco por nombre.
+                    "--print", "before_dl:%(title)s",
+                    locator,
                 ],
                 check=True,
                 capture_output=True,
@@ -168,5 +203,9 @@ def resolve(
         produced = sorted(Path(tmp).glob("audio.*"))
         if not produced:
             raise IngestError("la descarga no dejo ningun archivo de audio")
+
+        title = (completed.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        resolved = title[-1].strip() if title else None
+
         signal, _ = load_audio(str(produced[0]), target_sr=sample_rate)
-        return signal, source
+        return signal, replace(source, resolved_title=resolved or None)

@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "build": "npm run build -w @anything-piano/core && npm run build -w @anything-piano/dsp && npm run build -w @anything-piano/app",
-    "test": "npm run test -w @anything-piano/core && npm run test -w @anything-piano/dsp",
+    "test": "npm run test -w @anything-piano/core && npm run test -w @anything-piano/dsp && npm run test -w @anything-piano/app",
     "typecheck": "tsc -b packages/core packages/dsp",
     "dev": "npm run dev -w @anything-piano/app"
   },

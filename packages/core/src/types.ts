@@ -89,6 +89,16 @@ export interface SongSource {
   kind: SourceKind;
   /** URL original o nombre de archivo. */
   reference: string;
+  /**
+   * Titulo de la grabacion que se acabo usando, cuando se importo buscando por
+   * nombre.
+   *
+   * En ese caso la grabacion no la eligio el usuario: la eligio el descargador
+   * quedandose con el primer resultado. Se guarda con la cancion, no se ensena
+   * y se olvida, porque la duda aparece despues: al ver que la partitura no se
+   * parece a lo que uno esperaba.
+   */
+  resolvedTitle?: string;
   /** Duracion del audio fuente en segundos, si se conoce. */
   durationSec?: Seconds;
 }
@@ -126,6 +136,16 @@ export interface TranscriptionResult {
   sustainPedal: Array<[Seconds, Seconds]>;
   /** Identificador del modelo que produjo esto, para reproducibilidad. */
   model: string;
+  /**
+   * Titulo de lo que se acabo descargando, cuando se importo buscando por
+   * nombre en vez de con un enlace.
+   *
+   * En ese caso el usuario no eligio la grabacion: la eligio el descargador
+   * quedandose con el primer resultado. Decir cual fue es la diferencia entre
+   * que pueda comprobarlo y que tenga que adivinarlo si lo transcrito no se
+   * parece a lo que esperaba.
+   */
+  resolvedTitle?: string;
 }
 
 /**

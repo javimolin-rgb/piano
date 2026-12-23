@@ -1,10 +1,19 @@
 /**
  * Importar una cancion.
  *
- * Reproduce las dos vias del producto real: subir un archivo de audio, o pegar
- * un enlace de YouTube, TikTok o Instagram. No hay Spotify, y la pantalla lo
- * dice en vez de callarselo: es lo primero que la gente intenta, y un mensaje
- * claro ahorra el desconcierto de que "no funcione" sin saber por que.
+ * Tres vias: buscar la cancion por su nombre, subir un archivo de audio, o
+ * pegar un enlace de YouTube, TikTok o Instagram. No hay Spotify, y la
+ * pantalla lo dice en vez de callarselo: es lo primero que la gente intenta, y
+ * un mensaje claro ahorra el desconcierto de que "no funcione" sin saber por
+ * que.
+ *
+ * La busqueda va primero porque es lo que se quiere hacer: quien abre esta
+ * pantalla tiene en la cabeza una cancion, no un archivo. Lo que puede hacer
+ * con ella depende de donde este. Con el servicio de transcripcion en marcha
+ * -- un ordenador -- la trae y la transcribe sin que nadie copie una URL. Sin
+ * el -- una tableta -- le da los enlaces a cada plataforma, porque ninguna
+ * deja que una pagina se descargue su audio, y eso no se arregla con mas
+ * codigo.
  *
  * El progreso se enseña por etapas con nombre -- descargando, transcribiendo,
  * leyendo las notas -- y no con una barra que avanza sola. La transcripcion
@@ -30,6 +39,8 @@ import {
   serviceIsReachable,
   transcribeFileLocally,
 } from "../lib/local-transcription";
+import { BuscadorDeCanciones } from "../components/BuscadorDeCanciones";
+import { type CancionEncontrada, localizadorDeBusqueda } from "../lib/buscar-canciones";
 
 export interface ImportScreenProps {
   onImported: (song: Song) => void;
@@ -50,12 +61,18 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const finish = useCallback(
-    (transcription: Awaited<ReturnType<typeof transcribeFile>>, title: string, kind: SourceKind, reference: string) => {
+    (
+      transcription: Awaited<ReturnType<typeof transcribeFile>>,
+      title: string,
+      kind: SourceKind,
+      reference: string,
+      resolvedTitle?: string,
+    ) => {
       setStage("Separando manos y calculando digitacion");
       const song = buildSong(transcription, {
         id: `${kind}-${Date.now()}`,
         title,
-        source: { kind, reference },
+        source: { kind, reference, resolvedTitle },
         createdAt: new Date().toISOString(),
       });
       setStage(null);
@@ -144,7 +161,49 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
     }
   }, [finish, link, serviceUrl]);
 
+  /**
+   * Importar una cancion encontrada por su nombre.
+   *
+   * No se pega ninguna URL: se le da al servicio el titulo y el interprete
+   * canonicos, y `yt-dlp` resuelve la busqueda. Como el video no lo eligio el
+   * usuario, al terminar se ensena cual acabo usando -- si no coincide, al
+   * menos se ve, en vez de quedar la duda de por que la partitura no se parece
+   * a lo que esperaba.
+   */
+  const handleBuscada = useCallback(
+    async (cancion: CancionEncontrada) => {
+      setError(null);
+      const titulo = `${cancion.titulo} — ${cancion.artista}`;
+      try {
+        const transcription = await transcribeLink(
+          localizadorDeBusqueda(cancion.titulo, cancion.artista),
+          { baseUrl: serviceUrl, onProgress: setStage },
+        );
+        finish(
+          transcription,
+          titulo,
+          SourceKind.YouTube,
+          `${cancion.titulo} ${cancion.artista}`,
+          transcription.resolvedTitle,
+        );
+      } catch (caught) {
+        setStage(null);
+        setError(
+          caught instanceof TranscriptionError
+            ? caught.message
+            : `No se pudo contactar con el servicio en ${serviceUrl}. Traer una ` +
+              "cancion de una plataforma hay que hacerlo desde un ordenador con " +
+              "el servicio en marcha: un navegador no puede descargarla.",
+        );
+      }
+    },
+    [finish, serviceUrl],
+  );
+
   const busy = stage !== null;
+  // Desde una pagina https no se puede llamar a un servicio en http, asi que en
+  // una tableta no hay nada que importar: solo enlaces que abrir.
+  const puedeImportarDeLaRed = serviceIsReachable(serviceUrl);
 
   return (
     <div className="import">
@@ -154,6 +213,11 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         </button>
         <h1>Importar cancion</h1>
       </header>
+
+      <BuscadorDeCanciones
+        ocupado={busy}
+        onImportar={puedeImportarDeLaRed ? (c) => void handleBuscada(c) : null}
+      />
 
       <section className="import-panel">
         <h2>Desde un archivo</h2>
