@@ -9,7 +9,7 @@
     "packages/app"
   ],
   "scripts": {
-    "build": "npm run build -w @anything-piano/core && npm run build -w @anything-piano/dsp && npm run build -w @anything-piano/app",
+    "build": "npm run build -w @anything-piano/core && npm run build -w @anything-piano/dsp && npm run build -w @anything-piano/app && node scripts/sincronizar-pages.mjs",
     "test": "npm run test -w @anything-piano/core && npm run test -w @anything-piano/dsp",
     "typecheck": "tsc -b packages/core packages/dsp",
     "dev": "npm run dev -w @anything-piano/app"
