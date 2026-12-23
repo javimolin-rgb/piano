@@ -1,0 +1,153 @@
+/**
+ * Cliente del servicio de transcripcion.
+ *
+ * Habla con `services/transcription` y devuelve un `TranscriptionResult` que
+ * `buildSong` consume tal cual. El servicio emite los campos ya en camelCase a
+ * proposito, asi que aqui no hay capa de traduccion: lo unico que se hace es
+ * comprobar que lo recibido tiene la forma esperada, porque un JSON ajeno es
+ * justo el sitio por donde entra un `undefined` que revienta tres capas mas
+ * abajo, donde ya no se sabe de donde vino.
+ */
+
+import { SourceKind, type TranscriptionResult } from "@anything-piano/core";
+
+/** Base del servicio. En desarrollo, el puerto que levanta `server.py`. */
+export const DEFAULT_SERVICE_URL = "http://127.0.0.1:8765";
+
+export type Progress = (stage: string) => void;
+
+export class TranscriptionError extends Error {}
+
+function expectNumber(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TranscriptionError(`el servicio devolvio '${field}' invalido`);
+  }
+  return value;
+}
+
+/** Valida la respuesta del servicio y la convierte al tipo del cliente. */
+export function parseTranscription(payload: unknown): TranscriptionResult {
+  if (typeof payload !== "object" || payload === null) {
+    throw new TranscriptionError("el servicio no devolvio un objeto");
+  }
+  const raw = payload as Record<string, unknown>;
+  if (!Array.isArray(raw.notes)) {
+    throw new TranscriptionError("el servicio no devolvio notas");
+  }
+
+  const notes = raw.notes.map((item, index) => {
+    if (typeof item !== "object" || item === null) {
+      throw new TranscriptionError(`la nota ${index} no es un objeto`);
+    }
+    const note = item as Record<string, unknown>;
+    return {
+      midi: expectNumber(note.midi, `notes[${index}].midi`),
+      onsetSec: expectNumber(note.onsetSec, `notes[${index}].onsetSec`),
+      offsetSec: expectNumber(note.offsetSec, `notes[${index}].offsetSec`),
+      velocity: expectNumber(note.velocity, `notes[${index}].velocity`),
+      confidence: expectNumber(note.confidence, `notes[${index}].confidence`),
+    };
+  });
+
+  const signature = Array.isArray(raw.timeSignature) ? raw.timeSignature : [4, 4];
+
+  return {
+    notes,
+    tempoBpm: expectNumber(raw.tempoBpm, "tempoBpm"),
+    timeSignature: [Number(signature[0]) || 4, Number(signature[1]) || 4],
+    downbeatOffsetSec: typeof raw.downbeatOffsetSec === "number" ? raw.downbeatOffsetSec : 0,
+    keyRoot: typeof raw.keyRoot === "number" ? raw.keyRoot : 0,
+    keyIsMinor: Boolean(raw.keyIsMinor),
+    sustainPedal: Array.isArray(raw.sustainPedal)
+      ? (raw.sustainPedal as unknown[]).map((span) => {
+          const pair = Array.isArray(span) ? span : [0, 0];
+          return [Number(pair[0]) || 0, Number(pair[1]) || 0] as [number, number];
+        })
+      : [],
+    model: typeof raw.model === "string" ? raw.model : "desconocido",
+  };
+}
+
+/** Clasifica un enlace igual que hace el servicio, para enseñarlo en la interfaz. */
+export function classifyLink(url: string): SourceKind | null {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (/(^|\.)youtube\.com$|(^|\.)youtu\.be$/.test(host)) return SourceKind.YouTube;
+  if (/(^|\.)tiktok\.com$/.test(host)) return SourceKind.TikTok;
+  if (/(^|\.)instagram\.com$/.test(host)) return SourceKind.Instagram;
+  return null;
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string };
+    return body.error ?? `error ${response.status}`;
+  } catch {
+    return `error ${response.status}`;
+  }
+}
+
+/** Transcribe un archivo subido por el usuario. */
+export async function transcribeFile(
+  file: File,
+  { baseUrl = DEFAULT_SERVICE_URL, onProgress }: { baseUrl?: string; onProgress?: Progress } = {},
+): Promise<TranscriptionResult> {
+  onProgress?.("Enviando el audio");
+  const response = await fetch(`${baseUrl}/transcribe`, {
+    method: "POST",
+    body: file,
+    headers: { "Content-Type": "application/octet-stream" },
+  });
+  if (!response.ok) throw new TranscriptionError(await readError(response));
+  onProgress?.("Leyendo las notas");
+  return parseTranscription(await response.json());
+}
+
+/**
+ * Transcribe desde un enlace.
+ *
+ * Usa el modo asincrono del servicio, que es como funciona el original: la
+ * descarga mas la transcripcion rondan el minuto, asi que la peticion devuelve
+ * un identificador y el estado se consulta aparte. Mantener la peticion abierta
+ * un minuto es pedirle a cualquier proxy que la corte por el camino.
+ */
+export async function transcribeLink(
+  url: string,
+  {
+    baseUrl = DEFAULT_SERVICE_URL,
+    onProgress,
+    pollMs = 1500,
+    timeoutMs = 300_000,
+  }: { baseUrl?: string; onProgress?: Progress; pollMs?: number; timeoutMs?: number } = {},
+): Promise<TranscriptionResult> {
+  onProgress?.("Descargando el audio");
+  const started = await fetch(`${baseUrl}/transcribe-link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+    body: JSON.stringify({ source: url }),
+  });
+  if (!started.ok) throw new TranscriptionError(await readError(started));
+
+  const { id } = (await started.json()) as { id: string };
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const poll = await fetch(`${baseUrl}/jobs/${id}`);
+    if (!poll.ok) throw new TranscriptionError(await readError(poll));
+    const job = (await poll.json()) as { state: string; result?: unknown; error?: string };
+    if (job.state === "done") {
+      onProgress?.("Leyendo las notas");
+      return parseTranscription(job.result);
+    }
+    if (job.state === "failed") {
+      throw new TranscriptionError(job.error ?? "la transcripcion fallo");
+    }
+    onProgress?.("Transcribiendo");
+  }
+  throw new TranscriptionError("la transcripcion tardo demasiado");
+}

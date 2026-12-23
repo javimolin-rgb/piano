@@ -477,3 +477,39 @@ describe("estadisticas", () => {
     assert.ok(Math.abs(s.stats.meanDeltaMs - -45) < 1, `esperaba ~-45 ms`);
   });
 });
+
+describe("el tiempo solo se mide donde significa algo", () => {
+  test("en modo espera no se mide el tiempo", () => {
+    // El cursor esta detenido esperando *a esta nota*, asi que la desviacion que
+    // se mediria no es un retraso ritmico sino lo que el alumno tarda en pensar.
+    // Contarla llenaria el marcador de "te retrasas tres segundos" justo en el
+    // modo que existe para quitar la prisa.
+    const song = makeSong([[1.0, 60, 64], [2.0, 62]]);
+    const e = new PracticeEngine(song, { mode: PracticeMode.Wait, countInBeats: 0 });
+    e.tick(0);
+    let s = e.tick(1.2);
+    assert.equal(s.isWaiting, true);
+
+    // El alumno se toma cinco segundos largos en encontrar las teclas.
+    s = e.tick(6.0);
+    for (const midi of [...s.pendingMidis]) s = e.noteOn(played(midi, 6.0));
+
+    assert.equal(s.stats.notesHit, 2);
+    assert.equal(s.stats.meanDeltaMs, 0, "la desviacion no debe acumularse");
+    assert.equal(s.stats.grades.perfect, 2, "el acierto se anota como perfecto");
+    assert.equal(s.stats.grades.late, 0);
+  });
+
+  test("en modo seguimiento si se mide el tiempo", () => {
+    // El contrapeso: en seguimiento el cursor no espera, asi que la desviacion
+    // si dice algo del ritmo y tiene que acumularse.
+    const song = makeSong([[1.0, 60], [2.0, 62]]);
+    const e = new PracticeEngine(song, { mode: PracticeMode.Follow, countInBeats: 0 });
+    e.tick(0);
+    e.tick(1.0);
+    const s = e.noteOn(played(60, 1.08));
+
+    assert.equal(s.stats.notesHit, 1);
+    assert.ok(s.stats.meanDeltaMs > 0, "debe registrar que llego tarde");
+  });
+});

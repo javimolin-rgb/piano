@@ -270,11 +270,27 @@ export class PracticeEngine {
     switch (outcome.judgement) {
       case NoteJudgement.Hit:
       case NoteJudgement.Late: {
-        if (outcome.grade) this.stats.grades[outcome.grade] += 1;
-        if (typeof outcome.deltaMs === "number") {
-          this.deltaSum += outcome.deltaMs;
-          this.deltaCount += 1;
-          this.stats.meanDeltaMs = this.deltaSum / this.deltaCount;
+        // En modo espera no se mide el tiempo, y no es una omision: el cursor
+        // esta detenido esperando *a esta nota*, asi que la desviacion que se
+        // mediria no es un retraso ritmico sino lo que el alumno ha tardado en
+        // pensar. Contarla llenaria el marcador de "te retrasas 3 segundos"
+        // justo en el modo que existe para quitar la prisa, y animaria a correr
+        // precisamente a quien eligio no correr.
+        //
+        // Por eso el acierto se anota como perfecto y la desviacion no entra en
+        // la media. Las notas que el alumno adelanta al buffer de preataque
+        // tampoco: su desviacion se mide contra un cursor que todavia no habia
+        // llegado, asi que tampoco dice nada del ritmo.
+        const untimed = this.options.mode === PracticeMode.Wait;
+        if (untimed) {
+          this.stats.grades[TimingGrade.Perfect] += 1;
+        } else {
+          if (outcome.grade) this.stats.grades[outcome.grade] += 1;
+          if (typeof outcome.deltaMs === "number") {
+            this.deltaSum += outcome.deltaMs;
+            this.deltaCount += 1;
+            this.stats.meanDeltaMs = this.deltaSum / this.deltaCount;
+          }
         }
         this.stats.notesHit += 1;
         const ev = this.expectedEvents[this.cursor];
