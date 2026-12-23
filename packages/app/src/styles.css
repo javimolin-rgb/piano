@@ -373,7 +373,14 @@ canvas {
 @media (max-width: 560px), (pointer: coarse) {
   .resultado { grid-template-columns: 1fr; }
   .resultado > button { min-height: 44px; }
-  .plataformas a { padding: .45rem .7rem; font-size: .85rem; }
+  /* 44 px es el minimo para pulsar con el dedo sin fallar. */
+  .plataformas a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 .85rem;
+    font-size: .85rem;
+  }
 }
 
 .player-origen {
