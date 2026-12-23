@@ -53,6 +53,15 @@ class Posteriorgram:
     velocity: np.ndarray  # (n_frames, 88) en [0,1]
     frame_rate: float  # fotogramas por segundo
     model_name: str
+    #: Energia por tecla **antes** de cancelar nada, si el modelo la expone.
+    #:
+    #: Es la prueba de que una tecla se ha pulsado de verdad. Una nota fantasma
+    #: nacida de la aritmetica de la cancelacion -- tipicamente una octava, cuyo
+    #: fundamental cae justo donde esta el segundo parcial de la nota de abajo,
+    #: o el ensanchamiento de una linea espectral al soltar la tecla -- no trae
+    #: energia nueva consigo: la que tiene ya estaba ahi. Un modelo entrenado no
+    #: tiene nada equivalente que ofrecer, asi que es opcional.
+    raw: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if not (self.onset.shape == self.frame.shape == self.velocity.shape):
@@ -77,6 +86,31 @@ class TranscriptionModel(Protocol):
     def predict(self, audio: np.ndarray, sample_rate: int) -> Posteriorgram:
         """Devuelve los tres posteriorgramas para una senal mono."""
         ...
+
+
+def _sigmoid_over_percentile(values: np.ndarray, percentile: float = 75.0) -> np.ndarray:
+    """Comprime a [0,1] una matriz, centrando la sigmoide en un percentil suyo.
+
+    La escala la fija el propio percentil, asi que la pendiente es
+    proporcional al nivel de la grabacion y no hay nada que ajustar segun lo
+    fuerte que se haya grabado.
+    """
+    positive = values[values > 0]
+    if positive.size == 0:
+        return np.zeros_like(values)
+    threshold = float(np.percentile(positive, percentile))
+    if threshold <= 0:
+        return np.zeros_like(values)
+    return 1.0 / (1.0 + np.exp(-(values - threshold) / (threshold * 0.3)))
+
+
+#: Anchura, en decibelios, de la sigmoide de la rama de permanencia.
+FRAME_WIDTH_DB = 20.0
+
+#: Fotogramas no tonales que se puentean si estan rodeados de musica. Tres son
+#: 35 ms a 86 fps: mas que cualquier transitorio de martillo y mucho menos que
+#: el hueco mas corto entre dos notas.
+TRANSIENT_BRIDGE_FRAMES = 3
 
 
 class SpectralBaselineModel:
@@ -177,7 +211,14 @@ class SpectralBaselineModel:
         per_key = self._collapse_to_semitones(cqt, kernel)
         salience = self._explained_salience(per_key, self._floor_key(kernel))
 
-        frame_prob = self._to_frame_probability(salience)
+        # La rama de permanencia va sobre la saliencia pasada por una mediana de
+        # tres fotogramas, para tapar agujeros de **uno**: la cancelacion
+        # resuelve cada fotograma por su cuenta, y en uno suelto puede aceptar
+        # una octava inferior fantasma que explica la nota real como parcial
+        # suyo y la cancela. Una nota no deja de sonar 11 ms para volver.
+        frame_prob = self._to_frame_probability(
+            ndimage.median_filter(salience, size=(3, 1), mode="nearest")
+        )
         onset_prob = self._to_onset_probability(salience)
         velocity = self._to_velocity(salience)
 
@@ -187,6 +228,7 @@ class SpectralBaselineModel:
             velocity=velocity,
             frame_rate=frame_rate,
             model_name=self.name,
+            raw=per_key,
         )
 
     def _floor_key(self, kernel: CQTKernel) -> int:
@@ -272,12 +314,29 @@ class SpectralBaselineModel:
         reference = float(np.percentile(per_key, 99.9)) if per_key.size else 0.0
         audible_floor = reference * self.audibility_floor
 
+        # Un fotograma rodeado de musica no es ruido, por repartida que tenga la
+        # energia: es el ataque de un martillo, que durante unos 20 ms es ruido
+        # de banda ancha antes de que la cuerda vibre limpia. Descartarlo abria
+        # un hueco en mitad de la subida y partia la curva de ataque en dos
+        # jorobas, asi que un acorde se detectaba dos veces. Lo que el criterio
+        # sigue filtrando es lo que debe: ruido **sostenido**, que dura mucho
+        # mas que estos pocos fotogramas.
+        tonal = np.array([self._is_tonal(per_key[t]) for t in range(n_frames)])
+        bridged = np.zeros(n_frames, dtype=bool)
+        for t in range(n_frames):
+            if tonal[t]:
+                continue
+            lo = max(0, t - TRANSIENT_BRIDGE_FRAMES)
+            hi = min(n_frames, t + TRANSIENT_BRIDGE_FRAMES + 1)
+            if tonal[lo:t].any() and tonal[t + 1 : hi].any():
+                bridged[t] = True
+
         for t in range(n_frames):
             residual = per_key[t].copy()
             observed = per_key[t]
             if residual.max() <= audible_floor:
                 continue
-            if not self._is_tonal(observed):
+            if not tonal[t] and not bridged[t]:
                 continue
             # `resolved` dice "ya considerada, no volver a mirarla"; `accepted`
             # dice "esta sonando". Hay que separarlas: una tecla descartada por
@@ -514,9 +573,26 @@ class SpectralBaselineModel:
         threshold = float(np.percentile(active, 55.0))
         if threshold <= 0:
             return np.zeros_like(salience)
-        # Sigmoide centrada en el umbral; la escala la fija el propio umbral para
-        # que la pendiente sea proporcional al nivel de la grabacion.
-        return 1.0 / (1.0 + np.exp(-(salience - threshold) / (threshold * 0.35)))
+
+        # Sigmoide en **decibelios**, no en la saliencia lineal.
+        #
+        # La dinamica de un piano es multiplicativa: entre un pianissimo y un
+        # fortissimo hay unos 48 dB, un factor de 250. Una sigmoide lineal
+        # centrada en un percentil no puede cubrir eso -- cualquier nota 15 dB
+        # por debajo del centro cae a una probabilidad de 0,09, muy por debajo
+        # del umbral -- y el efecto era el peor posible para una app de
+        # estudio: con melodia forte y acompanamiento piano, la textura mas
+        # corriente que hay, desaparecia el acompanamiento entero, es decir la
+        # mano izquierda. Medido sobre una bateria de 16 casos (82 notas), este
+        # cambio y el de la rama de ataques recuperan cinco notas, todas ellas
+        # las mas flojas de su toma.
+        #
+        # 20 dB de anchura es ademas lo que separa un mezzoforte de un
+        # pianissimo, asi que la sigmoide cubre la dinamica de la pieza.
+        with np.errstate(divide="ignore"):
+            db = 20.0 * np.log10(np.maximum(salience, 1e-12) / threshold)
+        prob = 1.0 / (1.0 + np.exp(-db / FRAME_WIDTH_DB))
+        return np.where(salience > 0, prob, 0.0)
 
     def _to_onset_probability(self, salience: np.ndarray) -> np.ndarray:
         """Derivada temporal positiva de la saliencia, suavizada.
@@ -530,13 +606,38 @@ class SpectralBaselineModel:
         diff = np.diff(smoothed, axis=0, prepend=smoothed[:1])
         rising = np.maximum(diff, 0.0)
 
-        positive = rising[rising > 0]
-        if positive.size == 0:
-            return np.zeros_like(rising)
-        threshold = float(np.percentile(positive, 75.0))
-        if threshold <= 0:
-            return np.zeros_like(rising)
-        return 1.0 / (1.0 + np.exp(-(rising - threshold) / (threshold * 0.3)))
+        # Dos medidas de la subida, y vale cualquiera de las dos.
+        #
+        # Medida en absoluto, el ataque de una nota fuerte vale cien veces mas
+        # que el de una suave, y como el umbral se fija en un percentil comun a
+        # toda la matriz, el repique de un bajo flojo mientras suena una
+        # melodia fuerte no lo alcanza nunca. Dividiendo por el nivel previo,
+        # la magnitud pasa a ser "en que proporcion ha crecido", que es la
+        # misma para un golpe fuerte y uno flojo, porque volver a pulsar una
+        # tecla multiplica su energia en vez de sumarle una cantidad fija.
+        #
+        # El sumando del denominador es un nivel de referencia bajo de la
+        # propia grabacion: evita que una tecla practicamente muda, donde
+        # cualquier residuo cambia por un factor enorme, produzca subidas
+        # relativas gigantes de la nada.
+        active_level = salience[salience > 0]
+        floor = float(np.percentile(active_level, 50.0)) if active_level.size else 1.0
+        previous = np.vstack([smoothed[:1], smoothed[:-1]])
+        relative = rising / (previous + max(floor, 1e-12))
+
+        # Hacen falta las dos, y basta con una. La absoluta reconoce la primera
+        # nota de una frase, que nace del silencio: ahi no hay proporcion que
+        # medir. La relativa reconoce el repique de un bajo flojo mientras
+        # suena una melodia fuerte, que en absoluto no alcanza nunca el umbral
+        # porque el ataque de la melodia vale cien veces mas.
+        #
+        # Quedarse solo con la relativa costaba justamente eso: la primera nota
+        # de un pasaje rapido desaparecia, porque las demas, repicando sobre
+        # cuerdas que aun sonaban, subian el percentil por encima de ella.
+        #
+        # Cada una se normaliza por su propio percentil antes de compararlas,
+        # porque no estan en las mismas unidades, y se toma la mayor.
+        return np.maximum(_sigmoid_over_percentile(rising), _sigmoid_over_percentile(relative))
 
     def _to_velocity(self, salience: np.ndarray) -> np.ndarray:
         """Mapea la saliencia a [0,1] en escala de decibelios."""

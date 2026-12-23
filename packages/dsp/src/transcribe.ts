@@ -566,7 +566,21 @@ export function decodeNotes(
   // mas que uno, y la rama de ataques se calcula aparte, asi que esto no
   // redondea ningun ataque.
   const frameProb = toProbabilityDb(medianFilter3(salience), o.framePercentile, o.frameWidthDb);
-  const onsetProb = toProbability(relativeRise(salience, o.riseFloorPercentile), 75, 0.3);
+  // Dos medidas de la subida, y vale cualquiera de las dos. La absoluta
+  // reconoce la primera nota de una frase, que nace del silencio y no tiene
+  // proporcion que medir; la relativa reconoce el repique de un bajo flojo
+  // bajo una melodia fuerte, que en absoluto no alcanza el umbral nunca.
+  // Quedarse solo con la relativa costaba la primera nota de un pasaje
+  // rapido: las demas, repicando sobre cuerdas que aun sonaban, subian el
+  // percentil por encima de ella. Cada una se normaliza por su propio
+  // percentil antes de compararlas, y se toma la mayor.
+  const absoluta = toProbability(risingEdge(salience), 75, 0.3);
+  const relativa = toProbability(relativeRise(salience, o.riseFloorPercentile), 75, 0.3);
+  const onsetProb = absoluta.map((frame, f) => {
+    const out = new Float64Array(N_KEYS);
+    for (let k = 0; k < N_KEYS; k++) out[k] = Math.max(frame[k]!, relativa[f]![k]!);
+    return out;
+  });
 
   let peak = 0;
   for (const frame of salience) for (const v of frame) peak = Math.max(peak, v);
