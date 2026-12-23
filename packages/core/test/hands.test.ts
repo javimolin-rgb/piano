@@ -151,3 +151,53 @@ describe("separacion de manos", () => {
     assert.ok(hands.every((h) => h === Hand.Left || h === Hand.Right));
   });
 });
+
+describe("piezas que son de una sola mano", () => {
+  test("una melodia en el agudo va entera a la derecha", () => {
+    // El corte adaptativo es la mediana de alturas de la propia pieza, y eso
+    // presupone que hay dos manos que repartir. Antes, esta melodia de Sol4 a
+    // Re5 se partia por su propia mediana: cuatro notas a cada mano, saltando
+    // de una a otra nota a nota. Una melodia no se toca asi.
+    const notes = [67, 69, 71, 72, 74, 72, 71, 69].map((m, i) => n(m, i * 0.3, 0.28));
+    const hands = separateHands(notes);
+    assert.deepEqual([...new Set(hands)], [Hand.Right]);
+  });
+
+  test("una melodia en el grave va entera a la izquierda", () => {
+    const notes = [48, 50, 52, 53, 55, 53, 52, 50].map((m, i) => n(m, i * 0.3, 0.28));
+    const hands = separateHands(notes);
+    assert.deepEqual([...new Set(hands)], [Hand.Left]);
+  });
+
+  test("una melodia que recorre tres octavas sigue siendo de una mano", () => {
+    // El ambito de la pieza no decide nada: una mano recorre el teclado
+    // entero desplazandose. Lo que exige dos manos es lo que suena **a la vez**.
+    const notes = [60, 67, 72, 79, 84, 79, 72, 67].map((m, i) => n(m, i * 0.3, 0.28));
+    assert.equal(new Set(separateHands(notes)).size, 1);
+  });
+
+  test("dos notas a una octava sonando juntas son dos manos", () => {
+    const notes = [60, 72].map((m) => n(m, 0, 1.0));
+    assert.equal(new Set(separateHands(notes)).size, 2);
+  });
+
+  test("un acorde que cabe en una mano se queda en una mano", () => {
+    const notes = [60, 64, 67].map((m) => n(m, 0, 1.0));
+    assert.equal(new Set(separateHands(notes)).size, 1);
+  });
+});
+
+describe("el alcance comodo de una mano", () => {
+  test("octavas paralelas se reparten una linea por mano", () => {
+    // Con el alcance comodo en una octava, `spanCost` cobraba **cero** por una
+    // mano que abarcase la octava entera, asi que al solucionador le salia
+    // gratis dar las dos notas a la derecha y ahorrarse el movimiento de la
+    // izquierda: la mano izquierda se desentendia a mitad de la pieza.
+    const notes = [60, 62, 64, 65].flatMap((m, i) => [n(m, i * 0.5, 0.45), n(m + 12, i * 0.5, 0.45)]);
+    const hands = separateHands(notes);
+    for (let i = 0; i < notes.length; i++) {
+      const esperada = notes[i]!.midi >= 72 ? Hand.Right : Hand.Left;
+      assert.equal(hands[i], esperada, `MIDI ${notes[i]!.midi} fue a ${hands[i]}`);
+    }
+  });
+});

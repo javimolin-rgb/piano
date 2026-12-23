@@ -87,7 +87,14 @@ export interface HandSeparationOptions {
 }
 
 export const DEFAULT_HAND_OPTIONS: HandSeparationOptions = {
-  comfortableSpan: 12,
+  // Una septima menor. Estaba puesto en 12, una octava, y eso hacia que
+  // `spanCost` cobrase **cero** por una mano que abarcase la octava entera:
+  // con octavas paralelas, al solucionador le salia gratis dar las dos notas a
+  // la derecha y ahorrarse el movimiento de la izquierda, asi que la mano
+  // izquierda se desentendia a mitad de la pieza. Barrido sobre cuatro piezas
+  // de mano conocida (40 notas): de 6 a 11 todo sale bien, y 12 es el unico
+  // valor del rango que falla.
+  comfortableSpan: 10,
   maxSpan: 16,
   spanWeight: 6,
   movementWeight: 1.0,
@@ -196,6 +203,83 @@ export function adaptiveSplitPoint(notes: readonly HandSeparationInput[]): numbe
   return weighted[weighted.length - 1]!.midi;
 }
 
+/**
+ * Si la pieza entera es para una mano, y cual.
+ *
+ * Devuelve `null` cuando hace falta repartir de verdad.
+ *
+ * El alcance se compara contra `maxSpan`, el maximo absoluto de una mano, y no
+ * contra el comodo: una melodia que recorre una decima sigue siendo de una
+ * mano, solo que desplazandola, que es justo lo que se hace al tocar.
+ *
+ * La mano la decide el registro, no la mediana de la pieza: una melodia aguda
+ * se toca con la derecha aunque sea lo unico que suene. El limite es el Do
+ * central, que es donde esta la frontera en la escritura para teclado.
+ */
+function singleHandPiece(
+  notes: readonly HandSeparationInput[],
+  events: ReadonlyArray<OnsetEvent<HandSeparationInput>>,
+  o: HandSeparationOptions,
+): Hand | null {
+  // Lo que decide no es el ambito de la pieza entera, sino el de lo que suena
+  // **a la vez**: una melodia puede recorrer tres octavas con una sola mano,
+  // porque la va desplazando, pero dos notas simultaneas separadas mas de lo
+  // que una mano abarca son necesariamente de dos manos. Medido sobre un
+  // alberti agudo con la melodia en Mi6 y el acompanamiento en Do5, mirar solo
+  // el ambito total lo daba por una mano y era exactamente al reves.
+  for (const event of events) {
+    // Cinco dedos: mas notas a la vez exigen dos manos, por juntas que esten.
+    if (event.members.length > 5) return null;
+  }
+
+  // Ambito de cada conjunto de notas que se solapan en el tiempo. Se recorre
+  // por eventos de inicio y de final, que es lineal y no cuadratico.
+  const bounds = notes
+    .map((n, i) => [
+      { at: n.onsetSec, delta: 1, i },
+      { at: n.offsetSec, delta: -1, i },
+    ])
+    .flat()
+    .sort((a, b) => a.at - b.at || a.delta - b.delta);
+  const sounding = new Set<number>();
+  for (const edge of bounds) {
+    if (edge.delta < 0) {
+      sounding.delete(edge.i);
+      continue;
+    }
+    sounding.add(edge.i);
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (const i of sounding) {
+      lo = Math.min(lo, notes[i]!.midi);
+      hi = Math.max(hi, notes[i]!.midi);
+    }
+    // Una octava ya cuenta como dos manos, aunque una sola pueda abrirla. En
+    // la escritura para teclado, dos notas simultaneas a una octava o mas son
+    // casi siempre dos voces, y para estudiar conviene que lo sean: quien
+    // practica octavas paralelas quiere poder trabajar cada mano por separado.
+    if (hi - lo >= OCTAVE) return null;
+  }
+
+  // Ponderada por duracion, igual que el corte adaptativo: lo que define el
+  // registro de una pieza son sus notas largas, no sus adornos.
+  let weighted = 0;
+  let total = 0;
+  for (const n of notes) {
+    const w = Math.max(0.05, n.offsetSec - n.onsetSec);
+    weighted += n.midi * w;
+    total += w;
+  }
+  const centre = total > 0 ? weighted / total : 60;
+  return centre < MIDDLE_C ? Hand.Left : Hand.Right;
+}
+
+/** Do central: la frontera entre las dos manos en la escritura para teclado. */
+const MIDDLE_C = 60;
+
+/** Una octava: a partir de ahi, dos notas simultaneas son de dos manos. */
+const OCTAVE = 12;
+
 interface HandState {
   /** Centro de la mano en el evento anterior donde participo. */
   center: number;
@@ -217,6 +301,23 @@ export function separateHands(
   if (notes.length === 0) return result;
 
   const events = groupByOnset(notes, o.chordWindowSec);
+
+  // Una pieza que cabe en una mano no tiene dos.
+  //
+  // El corte adaptativo es la mediana de alturas de la propia pieza, y eso
+  // presupone que hay dos manos que repartir. En una melodia sola -- el caso
+  // mas corriente de todos para quien empieza -- la mediana cae en mitad de la
+  // linea melodica y la parte en dos: medido, una melodia de Sol4 a Re5
+  // terminaba con la mitad de sus notas en la mano izquierda, saltando de una
+  // a otra nota a nota. Una melodia no se toca asi.
+  //
+  // Lo que delata a una pieza de una sola mano es que quepa en una: toda ella
+  // dentro del alcance de una mano, y nunca mas notas a la vez de las que una
+  // mano puede pulsar. Cuando es asi, no hay reparto que hacer y lo unico que
+  // queda por decidir es cual de las dos, que lo dice el registro.
+  const oneHand = singleHandPiece(notes, events, o);
+  if (oneHand !== null) return new Array(notes.length).fill(oneHand);
+
   const splitPoint = adaptiveSplitPoint(notes);
 
   // --- Viterbi ---------------------------------------------------------

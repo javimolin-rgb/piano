@@ -43,7 +43,13 @@ class TempoEstimate:
 #: Centro de la ventana de preferencia perceptiva de tempo, en bpm.
 PREFERRED_TEMPO_BPM = 110.0
 #: Anchura de esa ventana, en octavas metricas.
-PREFERENCE_WIDTH_OCTAVES = 0.9
+PREFERENCE_WIDTH_OCTAVES = 0.7
+#: Barrido sobre ocho figuraciones de tempo conocido: de 0,4 a 0,7 aciertan
+#: siete de ocho; de 0,8 en adelante, seis, porque una corriente de corcheas a
+#: 100 se lee como negras a 200 -- todos los ataques caen en el pulso, asi que
+#: la alineacion es el doble y la preferencia ya no la compensa. Se toma el
+#: extremo ancho de esa meseta: estrechar mas no gana nada y empuja hacia el
+#: centro las piezas que de verdad van muy rapidas o muy lentas.
 
 #: Pendiente del kernel triangular de alineacion: el credito llega a cero a
 #: `1 / KERNEL_SHARPNESS` pulsos del pulso, es decir a un tercio de pulso, unos

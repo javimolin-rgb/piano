@@ -199,8 +199,21 @@ const KERNEL_SHARPNESS = 3.0;
 /** Centro de la ventana de preferencia perceptiva. */
 const PREFERRED_TEMPO_BPM = 110.0;
 
-/** Anchura de esa ventana, en octavas metricas. */
-const PREFERENCE_WIDTH_OCTAVES = 0.9;
+/**
+ * Anchura de esa ventana, en octavas metricas.
+ *
+ * Barrido sobre ocho figuraciones de tempo conocido: de 0,4 a 0,7 aciertan
+ * siete de ocho; de 0,8 en adelante, seis, porque una corriente de corcheas a
+ * 100 se lee como negras a 200 -- todos los ataques caen en el pulso, asi que
+ * la alineacion es el doble y la preferencia ya no la compensa. Se toma el
+ * extremo ancho de esa meseta: estrechar mas no gana nada y empuja hacia 110
+ * las piezas que de verdad van muy rapidas o muy lentas.
+ *
+ * El caso que falla en toda la meseta son ataques cada segundo, que salen como
+ * 120 en vez de 60. No es un fallo: blancas a 120 y negras a 60 son la misma
+ * musica, y sin acentos ni armonia no hay nada que distinga una de otra.
+ */
+const PREFERENCE_WIDTH_OCTAVES = 0.7;
 
 /**
  * Ventana de preferencia perceptiva, gaussiana en escala logaritmica.
