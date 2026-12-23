@@ -1,0 +1,21 @@
+{
+  "name": "anything-piano",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Recreacion de la estructura y el funcionamiento de Anything Piano: importa cualquier cancion, la transcribe a piano roll, separa manos, calcula digitacion y escucha al piano real para avanzar nota a nota.",
+  "workspaces": [
+    "packages/core",
+    "packages/dsp",
+    "packages/app"
+  ],
+  "scripts": {
+    "build": "npm run build -w @anything-piano/core && npm run build -w @anything-piano/dsp",
+    "test": "npm run test -w @anything-piano/core && npm run test -w @anything-piano/dsp",
+    "typecheck": "tsc -b packages/core packages/dsp",
+    "dev": "npm run dev -w @anything-piano/app"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  },
+  "engines": { "node": ">=20" }
+}
