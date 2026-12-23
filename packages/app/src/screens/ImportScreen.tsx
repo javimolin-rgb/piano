@@ -25,6 +25,11 @@ import {
   transcribeLink,
   TranscriptionError,
 } from "../lib/transcription-client";
+import {
+  canTranscribeLocally,
+  serviceIsReachable,
+  transcribeFileLocally,
+} from "../lib/local-transcription";
 
 export interface ImportScreenProps {
   onImported: (song: Song) => void;
@@ -62,16 +67,45 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   const handleFile = useCallback(
     async (file: File) => {
       setError(null);
+      const title = file.name.replace(/\.[^.]+$/, "");
       try {
-        const transcription = await transcribeFile(file, { baseUrl: serviceUrl, onProgress: setStage });
-        finish(transcription, file.name.replace(/\.[^.]+$/, ""), SourceKind.AudioUpload, file.name);
+        if (!serviceIsReachable(serviceUrl)) throw new Error("sin servicio alcanzable");
+        const transcription = await transcribeFile(file, {
+          baseUrl: serviceUrl,
+          onProgress: setStage,
+        });
+        finish(transcription, title, SourceKind.AudioUpload, file.name);
+        return;
+      } catch (caught) {
+        // Un error del propio servicio -- audio corrupto, formato que no sabe
+        // leer -- no se arregla transcribiendo aqui: diria lo mismo.
+        if (caught instanceof TranscriptionError) {
+          setStage(null);
+          setError(caught.message);
+          return;
+        }
+        // Si no hay servicio al que llamar, que es lo normal en una tableta,
+        // se transcribe en el dispositivo.
+        if (!canTranscribeLocally()) {
+          setStage(null);
+          setError(
+            `No se pudo contactar con el servicio en ${serviceUrl}, y este ` +
+              "navegador no puede transcribir por su cuenta.",
+          );
+          return;
+        }
+      }
+
+      try {
+        setStage("Sin servicio: transcribiendo aqui");
+        const transcription = await transcribeFileLocally(file, setStage);
+        finish(transcription, title, SourceKind.AudioUpload, file.name);
       } catch (caught) {
         setStage(null);
         setError(
-          caught instanceof TranscriptionError
-            ? caught.message
-            : `No se pudo contactar con el servicio en ${serviceUrl}. ` +
-              "Arrancalo con: python -m anything_piano.server",
+          caught instanceof Error
+            ? `No se pudo transcribir el archivo: ${caught.message}`
+            : "No se pudo transcribir el archivo.",
         );
       }
     },
@@ -102,7 +136,10 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
       setError(
         caught instanceof TranscriptionError
           ? caught.message
-          : `No se pudo contactar con el servicio en ${serviceUrl}.`,
+          : `No se pudo contactar con el servicio en ${serviceUrl}. Un enlace ` +
+            "hay que descargarlo antes de transcribirlo, y eso no se puede " +
+            "hacer desde el navegador: desde una tableta, baja el audio y " +
+            "subelo como archivo.",
       );
     }
   }, [finish, link, serviceUrl]);

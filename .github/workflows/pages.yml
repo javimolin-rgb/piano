@@ -1,0 +1,66 @@
+# Publica la app en GitHub Pages en cada empuje a main.
+#
+# La app es un monorepo: `packages/app` consume `core` y `dsp` ya compilados,
+# asi que hay que construir los paquetes antes que la app. `npm run build` en
+# la raiz lo hace en orden.
+name: Publicar en Pages
+
+on:
+  push:
+    branches: [main]
+  # Permite lanzarlo a mano desde la pestaña Actions.
+  workflow_dispatch:
+
+# Lo que el despliegue oficial de Pages necesita para subir el artefacto.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Si se empuja dos veces seguidas, se publica la ultima y se cancela la
+# anterior, en vez de encolarlas y publicar una version vieja al final.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  construir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Instalar
+        run: npm ci
+
+      - name: Construir los paquetes y la app
+        run: npm run build
+
+      - name: Pasar las pruebas
+        # Si las pruebas fallan no se publica: mas vale la version anterior que
+        # una con el detector roto.
+        run: npm test
+
+      - uses: actions/configure-pages@v5
+        with:
+          # Deja Pages servido por este flujo. Sin esto, un repositorio
+          # configurado para servir una rama ignoraria el artefacto.
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: packages/app/dist
+
+  publicar:
+    needs: construir
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

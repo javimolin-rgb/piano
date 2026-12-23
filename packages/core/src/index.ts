@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./pitch.js";
+export * from "./key.js";
 export * from "./quantize.js";
 export * from "./hands.js";
 export * from "./fingering.js";

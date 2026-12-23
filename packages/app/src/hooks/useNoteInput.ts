@@ -41,6 +41,15 @@ export type InputKind = "midi" | "microphone" | "touch";
 export interface InputStatus {
   midiDevices: string[];
   midiError: string | null;
+  /**
+   * Si el navegador trae Web MIDI siquiera.
+   *
+   * Safari no lo implementa, ni en Mac ni en iPad, asi que en una tableta no
+   * tenerlo es lo normal y no un fallo: avisar de ello en un banner permanente
+   * seria quitarle una franja de pantalla al piano roll para contar algo que
+   * no tiene arreglo y que a quien toca con el microfono no le afecta.
+   */
+  midiSupported: boolean;
   micActive: boolean;
   micError: string | null;
   /** Nivel de entrada 0..1, para pintar el vumetro de la calibracion. */
@@ -65,6 +74,9 @@ export function useNoteInput(options: NoteInputOptions) {
   const [status, setStatus] = useState<InputStatus>({
     midiDevices: [],
     midiError: null,
+    midiSupported:
+      typeof navigator !== "undefined" &&
+      "requestMIDIAccess" in (navigator as object),
     micActive: false,
     micError: null,
     micLevel: 0,
@@ -84,7 +96,7 @@ export function useNoteInput(options: NoteInputOptions) {
       requestMIDIAccess?: () => Promise<MIDIAccess>;
     };
     if (!navigatorWithMidi.requestMIDIAccess) {
-      setStatus((prev) => ({ ...prev, midiError: "Este navegador no admite Web MIDI" }));
+      setStatus((prev) => ({ ...prev, midiSupported: false, midiError: null }));
       return;
     }
 
@@ -148,6 +160,23 @@ export function useNoteInput(options: NoteInputOptions) {
 
     (async () => {
       try {
+        if (!window.isSecureContext) {
+          // getUserMedia solo existe en contexto seguro. Es el fallo tipico al
+          // abrir la app por IP en el movil para probarla desde el portatil.
+          throw new Error(
+            "El microfono necesita una conexion segura (https). Abre la app por https o en localhost.",
+          );
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Este navegador no da acceso al microfono.");
+        }
+        if (typeof AudioWorkletNode === "undefined") {
+          throw new Error(
+            "Este navegador no soporta AudioWorklet, que es lo que usa el detector. " +
+              "Actualiza el sistema, o toca con el teclado de pantalla o un teclado MIDI.",
+          );
+        }
+
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             // Nada de procesado por el camino: la cancelacion de eco y la
@@ -163,6 +192,10 @@ export function useNoteInput(options: NoteInputOptions) {
         if (cancelled) return;
 
         context = new AudioContext({ latencyHint: "interactive" });
+        // En iOS el contexto nace suspendido aunque venga de un gesto, y un
+        // contexto suspendido no entrega un solo bloque: el microfono parece
+        // abierto -- el indicador naranja se enciende -- y no se oye nada.
+        if (context.state === "suspended") await context.resume();
         workletUrl = URL.createObjectURL(
           new Blob([FORWARDER_SOURCE], { type: "application/javascript" }),
         );
@@ -177,6 +210,23 @@ export function useNoteInput(options: NoteInputOptions) {
         node = new AudioWorkletNode(context, "block-forwarder");
         let levelAccumulator = 0;
         let levelCount = 0;
+        /**
+         * Momento de sesion en que el detector empezo a contar.
+         *
+         * El detector fecha cada nota en su propio reloj, contado desde el
+         * primer bloque de audio que recibe, y esa marca es la buena: esta
+         * corregida al instante real del ataque. Antes se tiraba y se
+         * sustituia por "ahora", la hora de llegada, que con el detector
+         * actual es otra cosa: identificar la altura exige oir una fraccion
+         * del atomo de la CQT, y una nota grave no se confirma hasta 600 ms
+         * despues de pulsarla. Refechandola al llegar, un La2 entraba 600 ms
+         * tarde y en modo seguir se contaba como fallo habiendola tocado bien.
+         *
+         * Anclando el cero del detector al reloj de sesion, el retardo de
+         * identificacion deja de afectar a la marca de tiempo: solo retrasa
+         * cuando se entera la app, que es lo que no se puede evitar.
+         */
+        let detectorEpochSessionSec: number | null = null;
 
         node.port.onmessage = (event: MessageEvent<Float32Array>) => {
           const block = event.data;
@@ -196,15 +246,16 @@ export function useNoteInput(options: NoteInputOptions) {
               : prev));
           }
 
+          // El cero del detector es el primer bloque que recibe. Se ancla al
+          // reloj de sesion restando lo que ese bloque ya habia avanzado.
+          if (detectorEpochSessionSec === null) {
+            detectorEpochSessionSec = latest.current.nowSessionSec() - detector.currentTimeSec;
+          }
+
           for (const detected of detector.process(block)) {
-            // El detector fecha la nota en su propio reloj, contado desde que
-            // empezo a recibir audio. Lo que el motor necesita es tiempo de
-            // sesion, asi que se vuelve a fechar en el momento de llegada: el
-            // desfase que introduce eso es la latencia del detector, y de
-            // compensarla se encarga la calibracion.
             latest.current.onNoteOn({
               ...detected,
-              timeSec: latest.current.nowSessionSec(),
+              timeSec: detectorEpochSessionSec + detected.timeSec,
               source: InputSource.Microphone,
             });
           }
@@ -223,8 +274,7 @@ export function useNoteInput(options: NoteInputOptions) {
           setStatus((prev) => ({
             ...prev,
             micActive: false,
-            micError:
-              error instanceof Error ? error.message : "No se pudo abrir el microfono",
+            micError: describeMicError(error),
           }));
         }
       }
@@ -260,4 +310,31 @@ export function useNoteInput(options: NoteInputOptions) {
     () => ({ status, playTouch, releaseTouch }),
     [status, playTouch, releaseTouch],
   );
+}
+
+/**
+ * Traduce el error del navegador a algo accionable.
+ *
+ * Los nombres que lanza `getUserMedia` son los mismos en todos los navegadores
+ * pero no dicen nada a quien los lee, y en un iPad el caso frecuente
+ * -- permiso denegado una vez y recordado -- se arregla en un sitio que no es
+ * evidente.
+ */
+function describeMicError(error: unknown): string {
+  const name = error instanceof Error ? error.name : "";
+  switch (name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return (
+        "No diste permiso al microfono. En un iPad se vuelve a pedir desde " +
+        "Ajustes > Safari > Microfono, o manteniendo pulsado el icono de la app."
+      );
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "No hay ningun microfono disponible.";
+    case "NotReadableError":
+      return "Otra app esta usando el microfono. Cierrala e intentalo otra vez.";
+    default:
+      return error instanceof Error ? error.message : "No se pudo abrir el microfono";
+  }
 }

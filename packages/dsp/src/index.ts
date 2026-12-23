@@ -8,3 +8,4 @@ export * from "./detector.js";
 export * from "./midi.js";
 export * from "./calibration.js";
 export * from "./synth.js";
+export * from "./transcribe.js";

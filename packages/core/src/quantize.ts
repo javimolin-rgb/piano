@@ -140,34 +140,79 @@ export function estimateTempo(
 
   const onsets = [...notes].sort((a, b) => a.onsetSec - b.onsetSec);
   const first = onsets[0]!.onsetSec;
-  const last = onsets[onsets.length - 1]!.onsetSec;
-  const span = Math.max(1e-6, last - first);
+
+  let totalStrength = 0;
+  for (const n of onsets) totalStrength += Math.max(0, n.confidence);
+  if (totalStrength <= 0) {
+    return { tempoBpm: 120, downbeatOffsetSec: first, strength: 0 };
+  }
 
   let best = { tempoBpm: 120, downbeatOffsetSec: first, strength: -1 };
 
   for (let bpm = minBpm; bpm <= maxBpm; bpm += stepBpm) {
     const beatSec = 60 / bpm;
+    const preference = tempoPreference(bpm);
     // Se prueban 24 fases por pulso: suficiente para ~20 ms de resolucion a
     // tempos normales, y barato.
     const phases = 24;
     for (let p = 0; p < phases; p++) {
       const phase = (p / phases) * beatSec;
-      let score = 0;
+      let alignment = 0;
       for (const n of onsets) {
         const rel = (n.onsetSec - first - phase) / beatSec;
         const err = Math.abs(rel - Math.round(rel));
-        // Kernel triangular: 1 justo sobre el pulso, 0 a medio pulso.
-        score += n.confidence * Math.max(0, 1 - 2 * err);
+        // Kernel triangular: 1 justo sobre el pulso, 0 a un tercio de pulso.
+        alignment += Math.max(0, n.confidence) * Math.max(0, 1 - KERNEL_SHARPNESS * err);
       }
-      // Normaliza por numero de pulsos, para no favorecer tempos rapidos (que
-      // tienen mas pulsos donde caer).
-      const beats = span / beatSec;
-      const normalized = score / Math.max(1, beats);
-      if (normalized > best.strength) {
-        best = { tempoBpm: bpm, downbeatOffsetSec: first + phase, strength: normalized };
+      // Normalizado por la fuerza total de los ataques, no por el numero de
+      // pulsos. Dividir por el numero de pulsos parecia lo natural -- evita
+      // premiar a un tempo rapido solo por tener mas sitios donde acertar --
+      // pero se pasa de largo y premia a los lentos: un tempo lento tiene pocos
+      // pulsos, asi que el cociente crece aunque la mayoria de los ataques
+      // caigan fuera. Medido: con ataques cada 0,5 s -- 120 bpm de libro --
+      // elegia 51,5; con ataques cada 0,25, elegia 50; con una figuracion de
+      // negras y corcheas a 100, elegia 50. Es decir, se iba al minimo del
+      // rango practicamente siempre, y la rejilla de compases de toda cancion
+      // importada salia mal.
+      //
+      // Dividiendo por la fuerza total, la puntuacion pasa a ser "que fraccion
+      // de la energia de ataque cae sobre un pulso", que no favorece a ningun
+      // lado: vale 1 para el tempo mas rapido que explica todos los ataques, y
+      // de frenar esa carrera hacia arriba se ocupa la ventana de preferencia.
+      const score = (alignment / totalStrength) * preference;
+      if (score > best.strength) {
+        best = { tempoBpm: bpm, downbeatOffsetSec: first + phase, strength: score };
       }
     }
   }
 
+  best.strength = Math.min(1, Math.max(0, best.strength));
   return best;
+}
+
+/**
+ * Nitidez del kernel de alineacion: credito nulo a `1 / KERNEL_SHARPNESS`
+ * pulsos del pulso, es decir a un tercio de pulso.
+ */
+const KERNEL_SHARPNESS = 3.0;
+
+/** Centro de la ventana de preferencia perceptiva. */
+const PREFERRED_TEMPO_BPM = 110.0;
+
+/** Anchura de esa ventana, en octavas metricas. */
+const PREFERENCE_WIDTH_OCTAVES = 0.9;
+
+/**
+ * Ventana de preferencia perceptiva, gaussiana en escala logaritmica.
+ *
+ * Hace falta porque la alineacion sola no distingue un tempo de sus multiplos:
+ * si los ataques caen sobre los pulsos de 120, caen tambien sobre los de 240 y
+ * los de 60. Lo que rompe el empate es que el oido no oye igual de probables
+ * todos los tempos, y la ambiguedad es multiplicativa: 60 y 120 estan tan cerca
+ * entre si, perceptivamente, como 120 y 240. De ahi que se mida en octavas
+ * metricas y no en bpm.
+ */
+function tempoPreference(bpm: number): number {
+  const octaves = Math.log2(bpm / PREFERRED_TEMPO_BPM);
+  return Math.exp(-0.5 * (octaves / PREFERENCE_WIDTH_OCTAVES) ** 2);
 }

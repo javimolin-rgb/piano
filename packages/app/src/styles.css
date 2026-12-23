@@ -266,3 +266,65 @@ input[type="url"], input[type="file"], select {
 
 .checkbox { display: flex; align-items: center; gap: .5rem; margin-top: .4rem; font-size: .88rem; }
 .checkbox input { accent-color: var(--ok); }
+
+/* ---------------------------------------------------------------------------
+   iPad y moviles: lo que hace falta para que esto sea una app y no una pagina
+   --------------------------------------------------------------------------- */
+
+html,
+body {
+  /* Sin esto, arrastrar sobre el piano roll mueve la pagina entera y el gesto
+     de "tirar para recargar" de Safari reinicia la sesion a media cancion. */
+  overscroll-behavior: none;
+  /* iOS da altura al teclado virtual y a la barra de direcciones; `100dvh` es
+     la altura que queda de verdad, y no cambia al desplazarse como `100vh`. */
+  height: 100dvh;
+  overflow: hidden;
+  /* La seleccion de texto al mantener el dedo estorba en un teclado musical. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  /* En iOS, Safari agranda el texto en apaisado por su cuenta. */
+  -webkit-text-size-adjust: 100%;
+}
+
+/* El teclado y el piano roll se tocan; no deben desplazar ni hacer zoom.
+   `touch-action: none` es lo que permite que `setPointerCapture` reciba los
+   dedos de un acorde en vez de que Safari los interprete como un gesto. */
+.keyboard,
+.keyboard *,
+.piano-roll,
+canvas {
+  touch-action: none;
+}
+
+/* Zonas seguras: en un iPad con barra de inicio, la fila mas grave del teclado
+   queda justo debajo de ella y se pulsa sin querer al salir de la app. */
+.app {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Instalada en la pantalla de inicio no hay barra de Safari, asi que la barra
+   de estado se superpone: hay que bajarle el contenido. */
+@media (display-mode: standalone) {
+  .app {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* En una tableta en vertical los controles no caben al lado; se apilan. */
+@media (max-width: 900px) {
+  .player-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Objetivos de toque: un dedo necesita mas sitio que un raton. */
+@media (pointer: coarse) {
+  button,
+  select {
+    min-height: 44px;
+  }
+}

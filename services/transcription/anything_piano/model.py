@@ -375,6 +375,22 @@ class SpectralBaselineModel:
         El margen del 10 % es lo que deja pasar un cluster cromatico real, donde
         las dos notas rara vez suenan exactamente igual de fuerte, sin dejar
         pasar un faldon, que esta muy por debajo.
+
+        El detector en vivo usa para esto mismo 0,12 en vez de 0,9, y la
+        diferencia es deliberada, no un descuido. Aqui se analiza la grabacion
+        entera, apagados incluidos, que es donde el faldon se dispara; alli se
+        analiza la ventana del ataque y nada mas, y ahi el faldon medido no
+        pasa del 1,4 %. Barrido sobre pares de semitonos contiguos en este
+        modelo:
+
+            ratio   pares mal   notas solas mal   (de 21)
+             0,90       6             0
+             0,50       8             2
+             0,30       8             2
+             0,12       7             2
+
+        Es decir, traer aqui el valor del detector en vivo empeoraria las dos
+        cosas. Cada uno esta en su optimo medido.
         """
         own = float(observed[key])
         for neighbour in (key - 1, key + 1):

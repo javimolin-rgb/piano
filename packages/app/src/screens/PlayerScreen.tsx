@@ -173,7 +173,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
         </div>
       </header>
 
-      {input.status.midiError && !useMic ? (
+      {input.status.midiError && input.status.midiSupported && !useMic ? (
         <p className="notice">
           {/* El navegador ya termina su mensaje en punto unas veces y otras no,
               asi que se normaliza en vez de encadenar dos. */}
