@@ -1,1 +1,263 @@
-# piano
+# Anything Piano — estudio y recreacion
+
+Estudio a fondo de **Anything Piano: Toca canciones**
+([App Store](https://apps.apple.com/cl/app/anything-piano-toca-canciones/id6761146933),
+Songscription Inc.) y recreacion funcional de su esqueleto: importar una cancion
+cualquiera, transcribirla a piano roll, repartir las notas entre las dos manos,
+calcular la digitacion, trocearla en secciones y **escuchar el piano real para
+avanzar nota a nota**.
+
+```
+   fuente            servicio (Python)              cliente (TypeScript)
+┌───────────┐   ┌────────────────────────┐   ┌──────────────────────────────┐
+│ mp3 / wav │   │ CQT → posteriorgramas  │   │ cuantizar → eventos → manos  │
+│ YouTube   │──▶│ → notas (s) → tono,    │──▶│ → digitacion → secciones     │
+│ TikTok    │   │    tempo, compas       │   │ → niveles de dificultad      │
+│ Instagram │   └────────────────────────┘   └──────────────┬───────────────┘
+└───────────┘    "que suena y cuando"                       │ "como se toca"
+                                                            ▼
+                                              ┌──────────────────────────────┐
+                 MIDI / microfono / tactil ──▶│ motor de practica: el reloj, │
+                                              │ el modo espera, la puntuacion│
+                                              └──────────────────────────────┘
+```
+
+---
+
+## Parte I — Que es la app real
+
+Lo que sigue son **hechos observados** de la ficha de la App Store, el sitio del
+fabricante y su documentacion de ayuda. Lo que es deduccion mia esta marcado
+como tal.
+
+### Identidad
+
+| | |
+| --- | --- |
+| Editor | Songscription Inc. ("Play Anything") |
+| Paquete | `com.songscription.app` |
+| Categoria | Educacion |
+| Precio | Gratis con compras dentro de la app |
+| Requiere | iOS 18 o posterior |
+
+Tiene un producto hermano, **Songscription**, que es un transcriptor de audio a
+partitura. Anything Piano es ese motor de transcripcion puesto al servicio de
+aprender a tocar: el fabricante dice entrenar sus propios modelos de
+transcripcion.
+
+### Que acepta al importar
+
+- Archivos de audio subidos (mp3, wav, m4a).
+- Enlaces de **YouTube, TikTok e Instagram**.
+- **No hay Spotify.** No es un olvido ni una limitacion comercial: la API de
+  Spotify no entrega el audio, solo metadatos y fragmentos de treinta segundos,
+  asi que ningun servicio de este tipo puede transcribir desde ahi.
+- La importacion de partituras existe en Songscription, el producto hermano, no
+  (todavia) en Anything Piano.
+
+El tutorial tarda **en torno a un minuto** en generarse. El plan gratuito da
+unas cuantas conversiones mas una biblioteca publica; el de pago quita el
+limite.
+
+### Que hace con la cancion
+
+Produce un **piano roll interactivo** (no partitura) y lo parte en trozos que se
+aprenden de uno en uno. Las herramientas de practica que el fabricante enumera
+son exactamente estas:
+
+- bajar la velocidad,
+- repetir una seccion en bucle,
+- una mano cada vez,
+- numeros de dedo,
+- nombres de nota,
+- etiquetas de acorde,
+- y, textualmente, **«Wait mode holds the song until you play the right note»**.
+
+Hay tres niveles de dificultad (facil, intermedio, el original) y un "modo
+maestria" que toca la pieza entera y luego informa de lo que has fallado.
+
+### Como escucha
+
+Por **teclado MIDI** (Bluetooth o USB) **o por microfono**: el fabricante insiste
+en que «un piano acustico o digital funciona sin ningun cable». Esa es la
+promesa dificil del producto, y es donde se concentra la parte interesante de la
+ingenieria.
+
+### Lo que no se puede observar desde fuera
+
+El reparto de manos y la digitacion automatica estan anunciados en el producto
+hermano («Split the notes into left and right hands», «automatic piano
+fingering»), pero **ni el algoritmo ni los parametros son publicos**. Todo lo que
+este repositorio implementa de esas dos partes es una reconstruccion a partir de
+la literatura academica, no una copia: se dice en cada sitio de donde sale cada
+cosa.
+
+---
+
+## Parte II — La recreacion
+
+### Que hay aqui
+
+| Paquete | Que es |
+| --- | --- |
+| `packages/core` | El nucleo musical: alturas, cuantizacion, manos, digitacion, acordes, secciones, arreglo, emparejador y motor de practica. Sin DOM, sin audio: una maquina de estados pura que se puede simular entera en una prueba. |
+| `packages/dsp` | La escucha en vivo: FFT, deteccion de ataques, extraccion polifonica de alturas, detector de microfono, puente MIDI, calibracion y sintesis. |
+| `packages/app` | La aplicacion: biblioteca, importacion, piano roll, teclado, marcador, controles y calibracion. |
+| `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
+
+```bash
+npm install && npm run build && npm test     # 195 pruebas
+npm run dev                                   # la app en http://localhost:5173
+
+cd services/transcription && pip install -e . && python -m pytest   # 78 pruebas
+python -m anything_piano.server               # el servicio, en el puerto 8765
+```
+
+### Documentacion a fondo
+
+| Documento | De que trata |
+| --- | --- |
+| [01 — Arquitectura](docs/01-arquitectura.md) | Por que la frontera esta donde esta, y que gana cada lado |
+| [02 — Recorrido de la transcripcion](docs/02-pipeline-transcripcion.md) | De la fuente a las notas, etapa por etapa |
+| [03 — Deteccion de notas](docs/03-deteccion-de-notas.md) | **Los parametros que deciden la precision**, y por que cada uno |
+| [04 — Separacion de manos](docs/04-separacion-de-manos.md) | Como se reparten las notas sin probar 2^n combinaciones |
+| [05 — Digitacion](docs/05-digitacion.md) | El modelo de Parncutt (1997), sus doce reglas y su tabla |
+| [06 — Motor de practica](docs/06-motor-de-practica.md) | Los dos relojes y el modo espera |
+| [07 — Modelo de datos](docs/07-modelo-de-datos.md) | Los tipos que atraviesan el sistema |
+
+---
+
+## Las cuatro preguntas del encargo
+
+### 1. Que pasa cuando se importa una cancion
+
+Ocho etapas, en este orden, y el orden importa:
+
+1. **Resolver la fuente.** Un archivo se lee; un enlace se descarga con `yt-dlp`.
+   El dominio se compara contra el *host*, no como subcadena de la URL: buscar
+   "youtube" dentro del enlace daria por bueno `https://ejemplo.com/?x=youtube.com`,
+   y los parametros de consulta los escribe quien manda el enlace.
+2. **Acondicionar el audio.** Mono, 22050 Hz, normalizado por pico. 22050 basta
+   porque el parcial mas agudo que interesa es el Do8 (4186 Hz) y unos pocos
+   armonicos suyos, muy por debajo de los 11025 Hz de Nyquist; y por pico, no por
+   sonoridad, para conservar las diferencias de fuerza que alimentan la velocidad
+   de cada nota.
+3. **Transcribir.** CQT → posteriorgramas de ataque, sostenimiento y velocidad →
+   notas. Es la parte cara y la que decide todo lo demas.
+4. **Estimar tono y tempo.** El tono decide como se escribe cada tecla negra (la
+   misma tecla es Fa# en Sol mayor y Solb en Reb mayor); el tempo decide la
+   rejilla.
+5. **Cuantizar.** Con fuerza 0,85 y tolerancia 0,5: una nota a medio camino entre
+   dos subdivisiones **se deja donde esta**, porque moverla seria inventarse el
+   ritmo.
+6. **Agrupar en eventos.** Las notas simultaneas forman un evento, que es la
+   unidad por la que avanza el modo espera. Cada evento se ancla en su *primer*
+   ataque, para que un arpegio rapido no se encadene en un acorde gigante.
+7. **Repartir manos y calcular digitacion.** Ver abajo.
+8. **Trocear en secciones y generar los niveles de dificultad.**
+
+Del 5 en adelante todo es del cliente, y eso permite rehacer la musicalizacion
+—otro troceado, otra digitacion, otro nivel— **sin volver a pasar el audio por el
+modelo**.
+
+### 2. Que parametros deciden a que nota corresponde cada sonido
+
+Esta desarrollado en [03 — Deteccion de notas](docs/03-deteccion-de-notas.md).
+En corto, los que de verdad mueven la aguja:
+
+| Parametro | Valor | Por que ese |
+| --- | --- | --- |
+| Tolerancia de altura | **±35 cents** | En cents y no en Hz: a 55 Hz un semitono son 3,3 Hz y a 3520 Hz son 209 Hz. En cents la tolerancia es constante en todo el teclado. |
+| Bins por semitono (CQT) | **3** | Permite ver un piano desafinado 20 cents sin confundir la tecla. Se colapsan por *maximo*, no por media, porque promediar diluiria la energia con dos bins vacios. |
+| Inarmonicidad | **B = 2·10⁻⁴** | La cuerda de un piano no es ideal: el parcial k esta en `k·f0·√(1+B·k²)`, no en `k·f0`. Buscar los parciales donde la cuerda ideal los pondria es perderlos. |
+| Suelo de audibilidad | **1/400 del nivel de ataque** | El **unico** criterio absoluto. Todo lo demas es relativo al fotograma, y medido contra si mismo el ruido del silencio sale sobresaliente. |
+| Concentracion minima | **pico/mediana ≥ 20** | Separa musica de ruido: el ruido blanco se queda en 4-7, cualquier musica pasa de 110. |
+| Faldon espectral | **≥ 0,9 del bin contiguo** | Un faldon es un unico maximo ensanchado; dos notas dan dos maximos. Asi se descartan los semitonos falsos **sin** perder las segundas menores reales. |
+| Umbral de ataque / sostenimiento | **0,5 / 0,4** | La regla de *Onsets and Frames*: una nota nace donde dispara el ataque y vive mientras el sostenimiento la mantenga. |
+| Margen ataque→cuerpo | **60 ms** | El ataque es una derivada y culmina a mitad de la subida, antes de que el nivel llegue. Sin margen, la primera nota de cada frase nacia y moria en el mismo fotograma. |
+
+Medido sobre once casos sinteticos (64 notas): **ninguna nota inventada, ninguna
+perdida** en el rango util, con un error de ataque medio de 4-9 ms y maximo de 21
+ms, holgadamente por debajo de los 50 ms que el motor considera perfectos.
+
+Hay un limite real y esta documentado: las **16 teclas mas graves** (La0 a Do2) se
+informan una octava alta, porque el tope de ventana de la CQT deja sus
+fundamentales a cero por construccion. Se midio subir el tope: cuesta cuatro
+veces mas y acierta en *menos* casos.
+
+### 3. Como espera a oir la nota antes de seguir
+
+Dos relojes que no se mezclan nunca:
+
+- **tiempo de sesion**: el del reloj real, el que avanza mientras el alumno mira
+  la pantalla;
+- **tiempo de cancion**: la posicion dentro de la pieza, que avanza a `speed`
+  veces el de sesion y **se congela mientras espera**.
+
+El cursor avanza hasta el ataque del siguiente evento y ahi se detiene, pegado a
+la linea de ataque. No reanuda hasta que el emparejador da el evento **entero**
+por resuelto: en un acorde no basta con una nota, hacen falta todas, en cualquier
+orden. Una nota equivocada no avanza nada y se anota como sobrante; una octava
+equivocada tampoco, porque la equivalencia de octava esta desactivada por
+defecto.
+
+Tres detalles que se notan al usarlo:
+
+- **Buffer de preataque.** Las notas tocadas un poco antes de que el cursor
+  llegue no se tiran: se guardan y se aplican al activarse el evento. Sin eso,
+  quien se adelanta 80 ms recibe un "nota incorrecta" por tocar justo lo que
+  tocaba.
+- **El modo espera no mide el tiempo.** El cursor esta parado esperando *a esa
+  nota*, asi que la desviacion no seria un retraso ritmico sino lo que el alumno
+  tarda en pensar. Contarla llenaria el marcador de "te retrasas tres segundos"
+  justo en el modo que existe para quitar la prisa.
+- **Las notas de poca confianza se descartan en silencio**, ni acierto ni
+  sobrante: en el microfono son ruido, y penalizarlas haria que una sala viva
+  arruinara la puntuacion.
+
+### 4. Como reparte las notas entre las dos manos
+
+El problema parece exponencial —cada nota a una de dos manos, 2^n repartos— pero
+no lo es, porque **las manos no se cruzan casi nunca**. Dentro de un evento, un
+reparto sin cruce queda definido por un unico numero: cuantas notas, de grave a
+agudo, van a la izquierda. Un evento de n notas tiene **n+1** repartos candidatos
+en vez de 2^n, y encadenarlos a lo largo de la pieza es un Viterbi.
+
+El coste de un reparto suma seis terminos: apertura de cada mano (cuadratico mas
+alla de una octava comoda), movimiento respecto a donde estaba la mano
+—multiplicado por una urgencia `1/(1+Δt/τ)`, porque moverse rapido cuesta y
+moverse con tiempo no—, sesgo de tessitura, cruce, equilibrio y traspaso.
+
+Dos detalles que costaron encontrar:
+
+- El punto de corte **no** es el Do central, sino la **mediana de las alturas
+  ponderada por duracion**: asi una nota larga del bajo pesa mas que un adorno
+  rapido, y una pieza escrita toda en agudo sube su corte en vez de mandarlo todo
+  a la derecha.
+- Hubo que **quitar** el decaimiento de la mano ociosa hacia una posicion neutra.
+  Parecia razonable, pero dejaba que la mano parada se teletransportara gratis, y
+  una melodia a una sola voz se repartia entre las dos manos.
+
+La digitacion se calcula despues, mano a mano, con el modelo de **Parncutt,
+Sloboda, Clarke, Raekallio y Desain (1997)**: su Tabla 1 esta transcrita
+literalmente del articulo y sus doce reglas implementadas una a una. Esta contado
+en [05 — Digitacion](docs/05-digitacion.md), con la unica extension propia
+—necesaria para acordes, que el articulo no cubre— marcada como tal.
+
+---
+
+## Honestidad sobre el alcance
+
+Esto es una recreacion de la **estructura y el funcionamiento**, no una copia:
+
+- El codigo de la app real no es publico. Nada de aqui esta descompilado ni
+  copiado; lo que no se puede observar desde fuera se reconstruye desde la
+  literatura y se dice de donde sale.
+- El modelo de transcripcion por defecto es una **linea base de procesado de
+  senal**, no una red entrenada. `OnsetsAndFramesModel` documenta la arquitectura
+  de produccion y su contrato, y **falla diciendolo** si no encuentra los pesos,
+  en vez de degradarse en silencio.
+- No hay cuentas, ni pagos, ni sincronizacion en la nube, ni biblioteca publica
+  de verdad.
+- Los limites medidos estan escritos donde se ven, con una prueba que los fija
+  para que se note si cambian.
