@@ -41,12 +41,17 @@ export interface PlayerScreenProps {
   onCalibrate: () => void;
 }
 
+/** Semitonos de teclado que se ven siempre: cuatro octavas. */
+const ALCANCE_MINIMO = 48;
 /** Margen de teclas a cada lado del rango que la pieza usa. */
 const RANGE_PADDING = 2;
 
 export function PlayerScreen(props: PlayerScreenProps) {
   const { song, audio, inputLatencyMs, a4 } = props;
 
+  // Los ajustes empiezan cerrados: quien abre una cancion quiere tocarla, no
+  // configurarla, y los valores por defecto ya sirven para empezar.
+  const [ajustesAbiertos, setAjustesAbiertos] = useState(false);
   const [mode, setMode] = useState(PracticeMode.Wait);
   const [handFilter, setHandFilter] = useState(HandFilter.Both);
   const [difficulty, setDifficulty] = useState(Difficulty.Easy);
@@ -54,7 +59,11 @@ export function PlayerScreen(props: PlayerScreenProps) {
   const [loop, setLoop] = useState(false);
   const [sectionIndex, setSectionIndex] = useState<number | null>(null);
   const [showFingers, setShowFingers] = useState(true);
-  const [showNoteNames, setShowNoteNames] = useState(false);
+  // Los nombres vienen encendidos. Quien se sienta por primera vez delante de
+  // una pieza no sabe que tecla es cada barra; quien ya lo sabe los apaga una
+  // vez. El coste de equivocarse es muy distinto en cada sentido.
+  const [showNoteNames, setShowNoteNames] = useState(true);
+  const [nombresEnTeclado, setNombresEnTeclado] = useState(false);
   const [showChords, setShowChords] = useState(true);
   const [useMic, setUseMic] = useState(false);
   const [held, setHeld] = useState<Midi[]>([]);
@@ -119,13 +128,26 @@ export function PlayerScreen(props: PlayerScreenProps) {
     a4,
   });
 
-  const [lowest, highest] = useMemo<[Midi, Midi]>(
-    () => [
-      Math.max(PIANO_LOWEST_MIDI, song.lowestMidi - RANGE_PADDING),
-      Math.min(PIANO_HIGHEST_MIDI, song.highestMidi + RANGE_PADDING),
-    ],
-    [song.lowestMidi, song.highestMidi],
-  );
+  // El teclado nunca baja de cuatro octavas aunque la pieza quepa en una.
+  // Un trozo de teclado no se reconoce como un piano: sin suficientes octavas
+  // a la vista no hay forma de saber en que parte del instrumento se esta
+  // mirando, y las teclas salen tan anchas que la pantalla parece un juguete.
+  const [lowest, highest] = useMemo<[Midi, Midi]>(() => {
+    let lo = Math.max(PIANO_LOWEST_MIDI, song.lowestMidi - RANGE_PADDING);
+    let hi = Math.min(PIANO_HIGHEST_MIDI, song.highestMidi + RANGE_PADDING);
+    while (hi - lo < ALCANCE_MINIMO) {
+      // Se reparte a los dos lados para que la pieza quede centrada; cuando un
+      // extremo topa con el final del piano, el otro se lleva todo el resto.
+      if (lo > PIANO_LOWEST_MIDI) lo -= 1;
+      else if (hi < PIANO_HIGHEST_MIDI) hi += 1;
+      else break;
+      if (hi - lo >= ALCANCE_MINIMO) break;
+      if (hi < PIANO_HIGHEST_MIDI) hi += 1;
+      else if (lo > PIANO_LOWEST_MIDI) lo -= 1;
+      else break;
+    }
+    return [lo, hi];
+  }, [song.lowestMidi, song.highestMidi]);
 
   // Mirar mas adelante cuando la cancion va mas despacio mantiene constante la
   // cantidad de *musica* a la vista, no la de segundos: a 0,25x, cuatro segundos
@@ -179,6 +201,14 @@ export function PlayerScreen(props: PlayerScreenProps) {
           <button type="button" className="ghost" onClick={restart}>
             Reiniciar
           </button>
+          <button
+            type="button"
+            className={ajustesAbiertos ? "ghost on" : "ghost"}
+            aria-expanded={ajustesAbiertos}
+            onClick={() => setAjustesAbiertos((v) => !v)}
+          >
+            Ajustes
+          </button>
         </div>
       </header>
 
@@ -223,14 +253,15 @@ export function PlayerScreen(props: PlayerScreenProps) {
           held={held}
           keyRoot={song.keyRoot}
           keyIsMinor={song.keyIsMinor}
-          showNoteNames={showNoteNames}
+          showNoteNames={nombresEnTeclado}
           onPress={input.playTouch}
           onRelease={input.releaseTouch}
         />
-      </main>
-
-      <aside className="player-side">
-        <Hud state={state} />
+        <div className="player-marcador">
+          <Hud state={state} />
+        </div>
+        {ajustesAbiertos ? (
+        <aside className="player-side">
         <Controls
           mode={mode}
           handFilter={handFilter}
@@ -241,6 +272,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
           sections={song.sections}
           showFingers={showFingers}
           showNoteNames={showNoteNames}
+          nombresEnTeclado={nombresEnTeclado}
           showChords={showChords}
           onChange={(patch) => {
             if (patch.mode !== undefined) setMode(patch.mode);
@@ -253,10 +285,13 @@ export function PlayerScreen(props: PlayerScreenProps) {
           onToggleView={(patch) => {
             if (patch.showFingers !== undefined) setShowFingers(patch.showFingers);
             if (patch.showNoteNames !== undefined) setShowNoteNames(patch.showNoteNames);
+            if (patch.nombresEnTeclado !== undefined) setNombresEnTeclado(patch.nombresEnTeclado);
             if (patch.showChords !== undefined) setShowChords(patch.showChords);
           }}
         />
-      </aside>
+        </aside>
+        ) : null}
+      </main>
     </div>
   );
 }

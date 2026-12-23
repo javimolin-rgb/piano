@@ -16,8 +16,11 @@
   --line: #222840;
   --text: #eaf0ff;
   --muted: #8b96b8;
-  --right: #4aa3ff;
-  --left: #ff9f4a;
+/* Las dos manos, con los mismos colores que el piano roll: la derecha en verde
+   azulado encendido y la izquierda en azul oscuro. Que coincidan importa --
+   si la leyenda dice un color y las notas caen de otro, la leyenda engana. */
+  --right: #23c9a7;
+  --left: #1b4a6b;
   --pending: #ffd166;
   --ok: #49d0b0;
   --bad: #ff5470;
@@ -86,7 +89,7 @@ input[type="url"], input[type="file"], select {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 1rem;
 }
-.song-card:hover { border-color: var(--right); }
+.song-card:hover { border-color: var(--ok); }
 .song-artist { color: var(--muted); margin: 0 0 .75rem; }
 .song-facts {
   display: grid; grid-template-columns: 1fr 1fr; gap: .5rem 1rem; margin: 0 0 .75rem;
@@ -135,17 +138,17 @@ input[type="url"], input[type="file"], select {
 
 /* -- Reproductor ---------------------------------------------------- */
 
+/* La musica se queda con la pantalla.
+   Los ajustes se consultan unas pocas veces por sesion y las notas se miran
+   sin parar, asi que los ajustes se abren encima en vez de ocupar una columna
+   fija: en un iPad apaisado esa columna se comia un tercio del teclado. */
 .player {
   height: 100%;
   display: grid;
-  grid-template-columns: 1fr 320px;
   grid-template-rows: auto auto 1fr;
-  grid-template-areas:
-    "header header"
-    "notice notice"
-    "stage side";
-  gap: .75rem;
-  padding: .75rem;
+  grid-template-areas: "header" "notice" "stage";
+  gap: .6rem;
+  padding: .6rem;
 }
 .player-header {
   grid-area: header;
@@ -168,17 +171,42 @@ input[type="url"], input[type="file"], select {
 }
 .piano-roll { width: 100%; height: 100%; display: block; min-height: 0; }
 
-.player-side { grid-area: side; overflow-y: auto; display: grid; gap: .75rem; align-content: start; }
-
-@media (max-width: 900px) {
-  .player {
-    grid-template-columns: 1fr;
-    grid-template-areas: "header" "notice" "stage" "side";
-  }
-  .player-stage { min-height: 50vh; }
+/* Panel de ajustes: flota sobre el escenario, anclado a la derecha, y solo
+   existe cuando esta abierto. */
+.player-side {
+  position: absolute; top: .6rem; right: .6rem; bottom: .6rem; width: min(330px, 46vw);
+  z-index: 6;
+  overflow-y: auto;
+  display: grid; gap: .6rem; align-content: start;
+  padding: .7rem;
+  background: rgba(10, 13, 20, .93);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .6);
+}
+@media (max-width: 700px) {
+  .player-side { width: auto; left: .6rem; }
 }
 
 .player-stage { position: relative; }
+/* Marcador flotante: una tira discreta arriba a la izquierda del escenario.
+   Informa sin robarle sitio a las notas. */
+.player-marcador {
+  position: absolute; top: .55rem; left: .55rem; z-index: 5;
+  pointer-events: none;
+}
+.player-marcador .hud {
+  background: rgba(10, 13, 20, .72);
+  backdrop-filter: blur(10px);
+  padding: .45rem .8rem;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+.player-marcador .hud-main { gap: .9rem; align-items: baseline; }
+.player-marcador .hud-value { font-size: 1rem; }
+.player-marcador .hud-label { font-size: .58rem; }
+
 .count-in {
   position: absolute; inset: 0 0 110px 0;
   display: grid; place-content: center; justify-items: center;
@@ -192,10 +220,13 @@ input[type="url"], input[type="file"], select {
 
 .keyboard {
   position: relative;
-  height: 110px;
+  height: 128px;
   background: #05070c;
-  border-top: 1px solid var(--line);
   touch-action: none;
+  /* La linea de ataque, encendida, pegada al borde de las teclas: es donde hay
+     que mirar, y el resplandor la encuentra el ojo sin buscarla. */
+  border-top: 2px solid var(--ok);
+  box-shadow: 0 -10px 24px -8px rgba(47, 227, 195, .45);
 }
 .key {
   position: absolute; top: 0; padding: 0;
@@ -204,15 +235,19 @@ input[type="url"], input[type="file"], select {
 }
 .key-white {
   height: 100%;
-  background: linear-gradient(#f6f8ff, #d9dfef);
-  border: 1px solid #0a0e17;
-  color: #4a5370;
+  /* Mas clara arriba, junto a la linea: un piano de verdad recibe la luz por
+     ahi, y ademas atrae la mirada hacia donde ocurre lo que importa. */
+  background: linear-gradient(#ffffff 0%, #eef1f7 35%, #cfd5e3 100%);
+  border: 1px solid #080b12;
+  color: #333a4d;
   z-index: 1;
 }
 .key-black {
   height: 62%;
-  background: linear-gradient(#2b3148, #11141f);
+  background: linear-gradient(#3a4155 0%, #171b26 70%, #0b0e15 100%);
   border: 1px solid #05070c;
+  border-radius: 0 0 4px 4px;
+  box-shadow: inset 0 -4px 6px -2px rgba(255, 255, 255, .18);
   color: #aab3cc;
   z-index: 2;
 }
@@ -222,6 +257,12 @@ input[type="url"], input[type="file"], select {
 .key-satisfied { background: var(--ok); }
 .key-held { filter: brightness(.82); }
 .key-label { font-size: .62rem; padding-bottom: 5px; pointer-events: none; }
+/* La octava se escribe en la esquina, no centrada: centrada compite con la
+   nota que se enciende y ensucia el teclado. */
+.key-octava {
+  position: absolute; left: 3px; bottom: 3px;
+  font-size: .6rem; font-weight: 600; color: #2b3242; opacity: .75;
+}
 
 /* -- Marcador -------------------------------------------------------- */
 
@@ -262,7 +303,10 @@ input[type="url"], input[type="file"], select {
   flex: 1; background: transparent; color: var(--muted);
   border-radius: 7px; padding: .35rem .2rem; font-size: .85rem;
 }
-.seg-on { background: var(--right); color: #08121f; }
+/* El seleccionado va en el verde de acento, no en el color de una mano: un
+   boton encendido del color de la mano izquierda se lee como si hablara de
+   ella. */
+.seg-on { background: var(--ok); color: #08121f; font-weight: 600; }
 
 .checkbox { display: flex; align-items: center; gap: .5rem; margin-top: .4rem; font-size: .88rem; }
 .checkbox input { accent-color: var(--ok); }

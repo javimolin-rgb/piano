@@ -25,6 +25,8 @@ export interface ControlsProps {
   sections: readonly Section[];
   showFingers: boolean;
   showNoteNames: boolean;
+  /** Nombres en **las teclas**, no en las notas que caen: son dos cosas. */
+  nombresEnTeclado: boolean;
   showChords: boolean;
   onChange: (patch: {
     mode?: PracticeMode;
@@ -37,6 +39,7 @@ export interface ControlsProps {
   onToggleView: (patch: {
     showFingers?: boolean;
     showNoteNames?: boolean;
+    nombresEnTeclado?: boolean;
     showChords?: boolean;
   }) => void;
 }
@@ -200,6 +203,14 @@ export function Controls(props: ControlsProps) {
             onChange={(event) => onToggleView({ showNoteNames: event.target.checked })}
           />
           Nombres de nota
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={props.nombresEnTeclado}
+            onChange={(event) => onToggleView({ nombresEnTeclado: event.target.checked })}
+          />
+          Nombres en el teclado
         </label>
         <label className="checkbox">
           <input

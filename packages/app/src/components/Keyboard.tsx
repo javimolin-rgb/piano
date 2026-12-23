@@ -27,6 +27,11 @@ export interface KeyboardProps {
   held: readonly Midi[];
   keyRoot: number;
   keyIsMinor: boolean;
+  /**
+   * Nombre en cada tecla blanca. Apagado, el teclado solo marca los Do: basta
+   * para orientarse en cinco octavas y no convierte el teclado en una pared de
+   * texto. Es un ajuste distinto al de los nombres de las notas que caen.
+   */
   showNoteNames: boolean;
   onPress: (midi: Midi) => void;
   onRelease: (midi: Midi) => void;
@@ -63,6 +68,12 @@ export function Keyboard(props: KeyboardProps) {
           keyRoot: props.keyRoot,
           keyIsMinor: props.keyIsMinor,
         });
+        // La octava se marca siempre en los Do, aunque los nombres esten
+        // apagados. Es la unica referencia que necesita el ojo para saber
+        // donde esta mirando en un teclado de cinco octavas, y ponerlos todos
+        // convierte el teclado en una pared de texto.
+        const esDo = key.midi % 12 === 0;
+        const octava = esDo ? `Do${Math.floor(key.midi / 12) - 1}` : null;
         return (
           <button
             key={key.midi}
@@ -76,6 +87,8 @@ export function Keyboard(props: KeyboardProps) {
           >
             {props.showNoteNames && !key.black ? (
               <span className="key-label">{name}</span>
+            ) : octava ? (
+              <span className="key-label key-octava">{octava}</span>
             ) : null}
           </button>
         );

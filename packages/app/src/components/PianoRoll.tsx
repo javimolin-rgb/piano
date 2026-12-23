@@ -46,18 +46,34 @@ export interface PianoRollProps {
   showNoteNames: boolean;
 }
 
+/**
+ * Las dos manos se distinguen por **claridad**, no por tono.
+ *
+ * La derecha lleva la melodia y va en verde azulado encendido; la izquierda,
+ * que acompana, en azul oscuro. Que la que importa sea la mas luminosa deja
+ * leer la melodia de un vistazo aunque las dos esten sonando, y funciona
+ * tambien para quien no distingue el verde del rojo, porque la diferencia no
+ * esta en el tono sino en el brillo.
+ */
 const COLORS = {
-  background: "#0b0d14",
-  grid: "#171b28",
-  gridBeat: "#222840",
-  hitLine: "#49d0b0",
-  rightHand: "#4aa3ff",
-  leftHand: "#ff9f4a",
-  accompaniment: "#2a3350",
-  hit: "#49d0b0",
+  background: "#05070a",
+  grid: "#11161f",
+  gridBeat: "#1c2534",
+  hitLine: "#2fe3c3",
+  rightHand: "#23c9a7",
+  rightHandTop: "#6df0d4",
+  leftHand: "#1b4a6b",
+  leftHandTop: "#2d6f99",
+  accompaniment: "#16202c",
+  accompanimentTop: "#1d2b3a",
+  hit: "#2fe3c3",
+  hitTop: "#8df5e2",
   missed: "#ff5470",
+  missedTop: "#ff8da1",
   pending: "#ffd166",
-  text: "#eaf0ff",
+  pendingTop: "#ffe6a8",
+  text: "#ffffff",
+  noteName: "#8f9bb0",
 } as const;
 
 export function PianoRoll(props: PianoRollProps) {
@@ -123,6 +139,14 @@ export function PianoRoll(props: PianoRollProps) {
       const from = songTime - 0.3;
       const until = songTime + lookaheadSec;
 
+      // Las etiquetas se apuntan aqui y se pintan al final, en una segunda
+      // pasada: dibujarlas segun van saliendo las deja debajo de las notas que
+      // se pinten despues, y media etiqueta tapada es peor que ninguna.
+      const etiquetas: {
+        x: number; y: number; texto: string; tam: number; midi: number; id: number;
+      }[] = [];
+      const ocupacion: { midi: number; top: number; bottom: number; id: number }[] = [];
+
       for (const note of song.notes) {
         if (note.endSec < from || note.startSec > until) continue;
 
@@ -133,22 +157,70 @@ export function PianoRoll(props: PianoRollProps) {
         const x = centerX - laneWidth / 2;
         const noteHeight = Math.max(4, bottom - top);
 
-        context.fillStyle = colorFor(note, state, accompanimentIds);
-        roundedRect(context, x, top, laneWidth, noteHeight, Math.min(5, laneWidth / 3));
+        // Degradado de arriba abajo: la cola, arriba, es la parte clara, y la
+        // cabeza -- el extremo que cruza la linea -- la saturada. Asi la barra
+        // se lee como un objeto con volumen en vez de como una mancha plana, y
+        // el numero de dedo, que va en blanco sobre la cabeza, cae sobre la
+        // zona oscura y se lee.
+        const [base, claro] = colorsFor(note, state, accompanimentIds);
+        const degradado = context.createLinearGradient(0, top, 0, bottom);
+        degradado.addColorStop(0, claro);
+        degradado.addColorStop(1, base);
+        context.fillStyle = degradado;
+        roundedRect(context, x, top, laneWidth, noteHeight, Math.min(6, laneWidth / 3));
         context.fill();
 
-        // El numero de dedo y el nombre solo caben si la nota es alta y ancha;
-        // dibujarlos siempre llenaria los pasajes rapidos de texto ilegible.
-        if (noteHeight > 16 && laneWidth > 16) {
+        // El dedo va **dentro** de la cabeza y el nombre **debajo** de la nota,
+        // no uno u otro en el centro: son dos datos distintos y el pianista
+        // mira uno u otro segun lo que este aprendiendo. Juntarlos en el mismo
+        // sitio obligaba a elegir.
+        const cabeza = bottom;
+        if (showFingers && noteHeight > 14 && laneWidth > 14) {
+          const r = Math.min(laneWidth * 0.42, 13);
+          context.fillStyle = "rgba(4, 8, 12, 0.55)";
+          roundedRect(context, centerX - r, cabeza - r * 2 - 2, r * 2, r * 2, r * 0.5);
+          context.fill();
           context.fillStyle = COLORS.text;
-          context.font = `${Math.min(12, laneWidth * 0.6)}px system-ui, sans-serif`;
+          context.font = `700 ${Math.round(r * 1.45)}px system-ui, sans-serif`;
           context.textAlign = "center";
-          if (showFingers) {
-            context.fillText(String(note.finger), centerX, top + noteHeight / 2 + 4);
-          } else if (showNoteNames) {
-            context.fillText(note.noteName, centerX, top + noteHeight / 2 + 4);
+          context.textBaseline = "middle";
+          context.fillText(String(note.finger), centerX, cabeza - r - 2);
+          context.textBaseline = "alphabetic";
+        }
+        ocupacion.push({ midi: note.midi, top, bottom, id: note.id });
+        if (showNoteNames) {
+          // Debajo de la cabeza, fuera de la nota. Si no cabe por abajo porque
+          // la nota ya esta sobre la linea, no se dibuja: taparia el teclado.
+          const y = cabeza + 18;
+          if (y < hitY) {
+            etiquetas.push({
+              x: centerX,
+              y,
+              texto: note.noteName,
+              tam: Math.min(15, Math.max(11, laneWidth * 0.55)),
+              midi: note.midi,
+              id: note.id,
+            });
           }
         }
+      }
+
+      // Segunda pasada de etiquetas. Se descarta la que caeria *encima* de
+      // otra nota de la misma tecla -- no basta con mirar donde empieza esa
+      // nota: cuando dos notas seguidas casi se tocan, el hueco es menor que
+      // el alto del texto y el nombre acaba dentro de la siguiente, leyendose
+      // como si fuera suyo. La comprobacion es de solape de intervalos.
+      context.textAlign = "center";
+      for (const e of etiquetas) {
+        const arriba = e.y - e.tam;
+        const abajo = e.y + 4;
+        const tapada = ocupacion.some(
+          (o) => o.id !== e.id && o.midi === e.midi && o.top < abajo && o.bottom > arriba,
+        );
+        if (tapada) continue;
+        context.font = `${e.tam}px system-ui, sans-serif`;
+        context.fillStyle = COLORS.noteName;
+        context.fillText(e.texto, e.x, e.y);
       }
 
       // Linea de ataque. Se pinta despues de las notas para que quede encima, y
@@ -173,19 +245,24 @@ export function PianoRoll(props: PianoRollProps) {
   return <canvas className="piano-roll" ref={canvasRef} />;
 }
 
-function colorFor(
+/** Color base y color claro de una nota: la pareja que forma su degradado. */
+function colorsFor(
   note: ScoreNote,
   state: PracticeState,
   accompanimentIds: ReadonlySet<number>,
-): string {
-  if (accompanimentIds.has(note.id)) return COLORS.accompaniment;
+): readonly [base: string, claro: string] {
+  if (accompanimentIds.has(note.id)) return [COLORS.accompaniment, COLORS.accompanimentTop];
   const judgement = state.judgements.get(note.id);
-  if (judgement === NoteJudgement.Hit) return COLORS.hit;
-  if (judgement === NoteJudgement.Missed || judgement === NoteJudgement.Late) return COLORS.missed;
-  if (state.pendingMidis.includes(note.midi) && note.eventIndex === state.currentEventIndex) {
-    return COLORS.pending;
+  if (judgement === NoteJudgement.Hit) return [COLORS.hit, COLORS.hitTop];
+  if (judgement === NoteJudgement.Missed || judgement === NoteJudgement.Late) {
+    return [COLORS.missed, COLORS.missedTop];
   }
-  return note.hand === Hand.Left ? COLORS.leftHand : COLORS.rightHand;
+  if (state.pendingMidis.includes(note.midi) && note.eventIndex === state.currentEventIndex) {
+    return [COLORS.pending, COLORS.pendingTop];
+  }
+  return note.hand === Hand.Left
+    ? [COLORS.leftHand, COLORS.leftHandTop]
+    : [COLORS.rightHand, COLORS.rightHandTop];
 }
 
 /** Rejilla de pulsos y compases, que es lo que da sensacion de ritmo. */
