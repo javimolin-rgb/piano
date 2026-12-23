@@ -1,0 +1,12 @@
+[project]
+name = "anything-piano-transcription"
+version = "0.1.0"
+description = "Servicio de transcripcion: de una grabacion a notas de piano."
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "soundfile>=0.12"]
+
+[project.scripts]
+anything-piano-transcribe = "anything_piano.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
