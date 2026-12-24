@@ -643,3 +643,5 @@ canvas {
 .import-panel > summary {
   cursor: pointer; font-weight: 600; padding: .2rem 0;
 }
+
+.notice-ok { border-left: 3px solid var(--ok); }

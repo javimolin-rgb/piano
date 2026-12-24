@@ -91,3 +91,35 @@ export function esRemoto(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * Lee unos ajustes puestos en la direccion de la pagina.
+ *
+ * Existe por una razon concreta: la direccion de un tunel es algo como
+ * `https://wire-tracking-gear-pop.trycloudflare.com` y la llave son cuarenta y
+ * ocho caracteres al azar. Teclear eso en un iPad, sin equivocarse, es la
+ * diferencia entre que esto se use y que no. Asi el ordenador imprime un
+ * enlace, se abre en la tableta y queda configurado.
+ *
+ * Sobre poner la llave en una direccion: queda en el historial del navegador.
+ * Se asume a sabiendas. Esta llave no abre nada del usuario -- solo deja usar
+ * su propio servicio de transcripcion, y solo mientras el tunel este abierto
+ * -- y quien llama a `aplicarAjustesDeLaUrl` la borra de la barra de
+ * direcciones en cuanto la guarda, para que no viaje en el `Referer` ni se
+ * comparta al enviar el enlace de la pagina.
+ */
+export function leerAjustesDeLaUrl(busqueda: string): AjustesDelServicio | null {
+  let parametros: URLSearchParams;
+  try {
+    parametros = new URLSearchParams(busqueda);
+  } catch {
+    return null;
+  }
+  const url = parametros.get("servicio");
+  if (!url) return null;
+  // Solo https: un enlace de emparejamiento que apunte a http no va a
+  // funcionar desde la pagina publicada, y guardarlo solo sirve para que el
+  // fallo aparezca mas tarde y mas lejos de su causa.
+  if (!url.startsWith("https://")) return null;
+  return { url, token: parametros.get("llave") ?? "" };
+}

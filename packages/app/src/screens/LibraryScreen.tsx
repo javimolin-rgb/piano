@@ -21,6 +21,12 @@ export interface LibraryScreenProps {
   onBorrar: (song: Song) => void;
   onOpen: (song: Song) => void;
   onImport: () => void;
+  /**
+   * Nombre del servidor con el que se acaba de emparejar, si se llego aqui
+   * abriendo un enlace de emparejamiento. Se ensena una vez: sin decirlo, el
+   * enlace parece no haber hecho nada.
+   */
+  emparejado: string | null;
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -75,6 +81,13 @@ export function LibraryScreen(props: LibraryScreenProps) {
           Importar cancion
         </button>
       </header>
+
+      {props.emparejado ? (
+        <p className="notice notice-ok">
+          Listo: esta app ya habla con <strong>{props.emparejado}</strong>. Ahora
+          «Importar cancion» acepta enlaces.
+        </p>
+      ) : null}
 
       {/* Avisar de que lo importado no se guarda es importante antes de
           invertir diez minutos en transcribir una pieza, no despues. */}

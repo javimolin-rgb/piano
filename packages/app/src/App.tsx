@@ -18,6 +18,7 @@ import { Difficulty, type Song } from "@anything-piano/core";
 import { AudioEngine } from "./lib/audio-engine";
 import { loadDemoSongs } from "./lib/demo-songs";
 import { type Biblioteca, abrirBiblioteca, mezclar } from "./lib/biblioteca";
+import { guardarAjustes, leerAjustesDeLaUrl } from "./lib/ajustes-servicio";
 import { CalibrationScreen } from "./screens/CalibrationScreen";
 import { ImportScreen } from "./screens/ImportScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
@@ -61,6 +62,27 @@ export function App() {
   const [songs, setSongs] = useState<Song[]>(demo);
   const bibliotecaRef = useRef<Biblioteca | null>(null);
   const [guardaCanciones, setGuardaCanciones] = useState(true);
+
+  /**
+   * Emparejar con el servicio abriendo un enlace.
+   *
+   * El ordenador que publica el servicio imprime un enlace con la direccion y
+   * la llave dentro; abrirlo en la tableta deja la app configurada sin
+   * teclear nada. La llave se borra de la barra en cuanto se guarda: asi no
+   * viaja en el `Referer` ni se va con el enlace si se comparte la pagina.
+   */
+  const [emparejado, setEmparejado] = useState<string | null>(null);
+  useEffect(() => {
+    const ajustes = leerAjustesDeLaUrl(window.location.search);
+    if (!ajustes) return;
+    try {
+      guardarAjustes(ajustes, window.localStorage);
+    } catch {
+      guardarAjustes(ajustes, null);
+    }
+    setEmparejado(new URL(ajustes.url).hostname);
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
 
   useEffect(() => {
     let vivo = true;
@@ -196,6 +218,7 @@ export function App() {
           onBorrar={borrarCancion}
           onOpen={abrirCancion}
           onImport={() => setRoute({ name: "import" })}
+          emparejado={emparejado}
         />
       );
   }

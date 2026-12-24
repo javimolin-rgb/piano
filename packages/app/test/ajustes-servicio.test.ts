@@ -6,6 +6,7 @@ import {
   esRemoto,
   guardarAjustes,
   leerAjustes,
+  leerAjustesDeLaUrl,
 } from "../src/lib/ajustes-servicio.ts";
 
 function almacen(inicial: Record<string, string> = {}, rompe = false) {
@@ -62,5 +63,36 @@ describe("ajustes del servicio", () => {
     assert.equal(esRemoto("http://localhost:8765"), false);
     assert.equal(esRemoto("https://piano.fly.dev"), true);
     assert.equal(esRemoto("no es una url"), false, "lo que no se entiende no se da por remoto");
+  });
+});
+
+describe("ajustes puestos en la direccion de la pagina", () => {
+  test("se leen la direccion y la llave", () => {
+    assert.deepEqual(leerAjustesDeLaUrl("?servicio=https://t.trycloudflare.com&llave=abc"), {
+      url: "https://t.trycloudflare.com",
+      token: "abc",
+    });
+  });
+
+  test("sin servicio no hay nada que aplicar", () => {
+    assert.equal(leerAjustesDeLaUrl(""), null);
+    assert.equal(leerAjustesDeLaUrl("?otra=cosa"), null);
+    assert.equal(leerAjustesDeLaUrl("?servicio="), null);
+  });
+
+  test("una direccion http se descarta", () => {
+    // Desde la pagina publicada no va a funcionar; guardarla solo retrasa el
+    // fallo y lo aleja de su causa.
+    assert.equal(leerAjustesDeLaUrl("?servicio=http://127.0.0.1:8765&llave=x"), null);
+  });
+
+  test("sin llave vale: un servicio puede no pedirla", () => {
+    assert.deepEqual(leerAjustesDeLaUrl("?servicio=https://x"), { url: "https://x", token: "" });
+  });
+
+  test("una direccion con caracteres escapados vuelve entera", () => {
+    const url = "https://a-b-c.trycloudflare.com";
+    const q = `?servicio=${encodeURIComponent(url)}&llave=${encodeURIComponent("a+b/c=")}`;
+    assert.deepEqual(leerAjustesDeLaUrl(q), { url, token: "a+b/c=" });
   });
 });
