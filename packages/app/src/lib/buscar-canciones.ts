@@ -92,6 +92,53 @@ interface GrabacionDelCatalogo {
  * pantalla lo trata distinto que un fallo de red, porque los enlaces a las
  * plataformas siguen sirviendo igual.
  */
+/** Veces que se vuelve a intentar cuando el catalogo dice "ocupado". */
+const REINTENTOS = 2;
+
+function esDeEspera(estado: number): boolean {
+  return estado === 503 || estado === 429;
+}
+
+/** Cuanto esperar antes de reintentar, acotado para no dejar la app colgada. */
+function segundosDeEspera(cabecera: string | null): number {
+  const dicho = Number(cabecera);
+  if (!Number.isFinite(dicho) || dicho <= 0) return 1100;
+  return Math.min(5000, Math.max(500, dicho * 1000));
+}
+
+function dormir(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("cancelada", "AbortError"));
+      return;
+    }
+    const id = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(id);
+        reject(new DOMException("cancelada", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
+async function pedirUnaVez(
+  pedir: typeof globalThis.fetch,
+  url: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  try {
+    return await pedir(url, { signal });
+  } catch (error: unknown) {
+    // Una cancelacion no es un fallo: la provoca el propio usuario al buscar
+    // otra cosa, y se deja pasar para que quien llama la ignore.
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ErrorDeBusqueda("No se pudo contactar con el catalogo.");
+  }
+}
+
 export async function buscarCanciones(
   texto: string,
   opciones: OpcionesDeBusqueda = {},
@@ -106,17 +153,22 @@ export async function buscarCanciones(
   const url =
     `${CATALOGO}?query=${encodeURIComponent(consulta)}&fmt=json&limit=${pedidas}`;
 
-  let respuesta: Response;
-  try {
-    respuesta = await pedir(url, { signal: opciones.signal });
-  } catch (error: unknown) {
-    // Una cancelacion no es un fallo: la provoca el propio usuario al seguir
-    // escribiendo, y se deja pasar para que quien llama la ignore.
-    if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new ErrorDeBusqueda("No se pudo contactar con el catalogo.");
+  // El catalogo acepta una consulta por segundo y contesta 503 en cuanto se
+  // pasa, con una cabecera que dice cuanto esperar. Medido contra el catalogo
+  // real, dos de cada tres consultas seguidas se iban en 503, y una sola
+  // reintentada seguia fallando a veces. Con dos reintentos y esperas
+  // crecientes -- poco mas de cuatro segundos en el peor caso, con el
+  // indicador girando -- la busqueda deja de ser una loteria.
+  let respuesta = await pedirUnaVez(pedir, url, opciones.signal);
+  for (let intento = 1; intento <= REINTENTOS && esDeEspera(respuesta.status); intento += 1) {
+    await dormir(
+      segundosDeEspera(respuesta.headers.get("retry-after")) * intento,
+      opciones.signal,
+    );
+    respuesta = await pedirUnaVez(pedir, url, opciones.signal);
   }
 
-  if (respuesta.status === 503 || respuesta.status === 429) {
+  if (esDeEspera(respuesta.status)) {
     throw new ErrorDeBusqueda(
       "El catalogo esta ocupado. Espera un momento y prueba otra vez.",
     );

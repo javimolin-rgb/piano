@@ -13,10 +13,11 @@
  * reproductor cortaria el sonido. Se crea uno y se pasa a quien lo necesite.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Difficulty, type Song } from "@anything-piano/core";
 import { AudioEngine } from "./lib/audio-engine";
 import { loadDemoSongs } from "./lib/demo-songs";
+import { type Biblioteca, abrirBiblioteca, mezclar } from "./lib/biblioteca";
 import { CalibrationScreen } from "./screens/CalibrationScreen";
 import { ImportScreen } from "./screens/ImportScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
@@ -53,7 +54,31 @@ function almacenDelNavegador(): Storage | null {
 
 export function App() {
   const audio = useMemo(() => new AudioEngine(), []);
-  const [songs, setSongs] = useState<Song[]>(() => loadDemoSongs());
+  // Las de ejemplo estan desde el primer fotograma; las guardadas aparecen en
+  // cuanto el almacen contesta. Al reves -- esperar a la base para pintar
+  // nada -- la app abriria en blanco cada vez.
+  const demo = useMemo(loadDemoSongs, []);
+  const [songs, setSongs] = useState<Song[]>(demo);
+  const bibliotecaRef = useRef<Biblioteca | null>(null);
+  const [guardaCanciones, setGuardaCanciones] = useState(true);
+
+  useEffect(() => {
+    let vivo = true;
+    void (async () => {
+      const biblioteca = await abrirBiblioteca();
+      if (!vivo) return;
+      bibliotecaRef.current = biblioteca;
+      if (!biblioteca) {
+        setGuardaCanciones(false);
+        return;
+      }
+      const guardadas = await biblioteca.todas();
+      if (vivo) setSongs(mezclar(guardadas, demo));
+    })();
+    return () => {
+      vivo = false;
+    };
+  }, [demo]);
   const [route, setRoute] = useState<Route>({ name: "library" });
   const almacen = useMemo(almacenDelNavegador, []);
   const [progreso, setProgreso] = useState<ProgresoDeCancion>({});
@@ -72,11 +97,20 @@ export function App() {
 
   const handleImported = useCallback(
     (song: Song) => {
-      setSongs((prev) => [song, ...prev]);
+      setSongs((prev) => mezclar([song], prev));
       abrirCancion(song);
+      // Se guarda sin esperar: transcribir ya ha costado minutos y la pantalla
+      // no debe quedarse parada por una escritura. Si falla, la cancion sigue
+      // en memoria y se avisa.
+      void bibliotecaRef.current?.guardar(song).catch(() => setGuardaCanciones(false));
     },
     [abrirCancion],
   );
+
+  const borrarCancion = useCallback((song: Song) => {
+    setSongs((prev) => prev.filter((s) => s.meta.id !== song.meta.id));
+    void bibliotecaRef.current?.borrar(song.meta.id).catch(() => undefined);
+  }, []);
 
   // El avance de cada cancion se lee del almacen al pintar la biblioteca. Son
   // unas pocas canciones y una lectura de texto corto: no merece una cache que
@@ -157,6 +191,9 @@ export function App() {
         <LibraryScreen
           songs={songs}
           avance={avance}
+          guardaCanciones={guardaCanciones}
+          puedeBorrar={(id) => !demo.some((s) => s.meta.id === id)}
+          onBorrar={borrarCancion}
           onOpen={abrirCancion}
           onImport={() => setRoute({ name: "import" })}
         />

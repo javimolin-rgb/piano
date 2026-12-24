@@ -76,6 +76,23 @@ export class AudioEngine {
     return latency * 1000;
   }
 
+  /**
+   * Corta todo lo que estuviera sonando o programado.
+   *
+   * Se cambia el nodo de salida en vez de apagar el volumen: las notas ya
+   * programadas cuelgan del anterior, asi que al soltarlo dejan de oirse de
+   * golpe. Apagar el volumen las dejaria sonando en silencio y volverian a
+   * aparecer al subirlo.
+   */
+  detenerTodo(): void {
+    if (!this.context || !this.master) return;
+    const volumen = this.master.gain.value;
+    this.master.disconnect();
+    this.master = this.context.createGain();
+    this.master.gain.value = volumen;
+    this.master.connect(this.context.destination);
+  }
+
   setVolume(value: number): void {
     if (this.master) this.master.gain.value = Math.max(0, Math.min(1, value));
   }

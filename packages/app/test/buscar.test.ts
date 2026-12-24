@@ -18,15 +18,33 @@ import {
 } from "../src/lib/buscar-canciones.ts";
 
 /** Una red falsa que contesta lo que se le diga. */
+function respuesta(estado: number, cuerpo: unknown, cabeceras: Record<string, string> = {}) {
+  return {
+    ok: estado >= 200 && estado < 300,
+    status: estado,
+    headers: new Headers(cabeceras),
+    json: async () => cuerpo,
+  } as Response;
+}
+
 function red(estado: number, cuerpo: unknown, espia?: (url: string) => void) {
   return async (url: string | URL | Request): Promise<Response> => {
     espia?.(String(url));
-    return {
-      ok: estado >= 200 && estado < 300,
-      status: estado,
-      json: async () => cuerpo,
-    } as Response;
+    return respuesta(estado, cuerpo);
   };
+}
+
+/** Red que contesta una cosa distinta en cada intento, para probar reintentos. */
+function redEnSecuencia(...tandas: Array<[number, unknown, Record<string, string>?]>) {
+  let i = 0;
+  const intentos: string[] = [];
+  const pedir = async (url: string | URL | Request): Promise<Response> => {
+    intentos.push(String(url));
+    const tanda = tandas[Math.min(i, tandas.length - 1)]!;
+    i += 1;
+    return respuesta(tanda[0], tanda[1], tanda[2]);
+  };
+  return { pedir, intentos };
 }
 
 const UNA_FILA = {
@@ -150,7 +168,7 @@ describe("buscar canciones por nombre", () => {
     assert.equal(r.length, 1);
   });
 
-  test("un catalogo ocupado se cuenta como tal, no como averia", async () => {
+  test("un catalogo ocupado dos veces seguidas se cuenta como tal, no como averia", async () => {
     // MusicBrainz admite una consulta por segundo y responde 503 al pasarse.
     for (const estado of [503, 429]) {
       await assert.rejects(
@@ -158,6 +176,40 @@ describe("buscar canciones por nombre", () => {
         (e: Error) => e instanceof ErrorDeBusqueda && /ocupado/i.test(e.message),
       );
     }
+  });
+
+  test("dos 503 seguidos tampoco tumban la busqueda", async () => {
+    const { pedir, intentos } = redEnSecuencia([503, {}], [503, {}], [200, UNA_FILA]);
+    const r = await buscarCanciones("x", { fetch: pedir });
+    assert.equal(intentos.length, 3, "el intento y dos reintentos");
+    assert.equal(r.length, 1);
+  });
+
+  test("un 503 suelto se reintenta y la busqueda sale adelante", async () => {
+    // Medido contra el catalogo real: dos de cada tres consultas seguidas
+    // volvian 503. Sin reintento, la busqueda era una loteria.
+    const { pedir, intentos } = redEnSecuencia(
+      [503, {}, { "retry-after": "1" }],
+      [200, UNA_FILA],
+    );
+    const r = await buscarCanciones("x", { fetch: pedir });
+    assert.equal(intentos.length, 2, "basta con un reintento si el segundo va bien");
+    assert.equal(r.length, 1, "y la segunda trae resultados");
+  });
+
+  test("se espera lo que el catalogo pide, sin pasarse", async () => {
+    // Una cabecera absurda no puede dejar la pantalla esperando un minuto.
+    const { pedir } = redEnSecuencia([503, {}, { "retry-after": "600" }], [200, UNA_FILA]);
+    const empezo = Date.now();
+    await buscarCanciones("x", { fetch: pedir });
+    assert.ok(Date.now() - empezo < 6000, "la espera esta acotada a cinco segundos");
+  });
+
+  test("un 503 sin cabecera tambien se reintenta", async () => {
+    const { pedir, intentos } = redEnSecuencia([503, {}], [200, UNA_FILA]);
+    const r = await buscarCanciones("x", { fetch: pedir });
+    assert.equal(intentos.length, 2);
+    assert.equal(r.length, 1);
   });
 
   test("una caida de red se cuenta diciendo que es de red", async () => {

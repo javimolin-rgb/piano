@@ -94,16 +94,38 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
+/**
+ * Plazo para *contactar* con el servicio, en ms.
+ *
+ * Distinto del plazo de la transcripcion entera, que es de minutos. Una
+ * peticion que no llega a establecerse -- el servicio no esta levantado, o la
+ * pagina va por https y el navegador bloquea una llamada a http -- puede
+ * quedarse colgada sin fallar nunca. Sin este plazo, pulsar "Transcribir"
+ * dejaba la pantalla girando para siempre, que es peor que un error: un error
+ * dice que hacer.
+ */
+export const PLAZO_DE_CONTACTO_MS = 8000;
+
+/** Aborta una peticion que tarda demasiado en contestar. */
+function conPlazo(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
 /** Transcribe un archivo subido por el usuario. */
 export async function transcribeFile(
   file: File,
   { baseUrl = DEFAULT_SERVICE_URL, onProgress }: { baseUrl?: string; onProgress?: Progress } = {},
 ): Promise<TranscriptionResult> {
   onProgress?.("Enviando el audio");
+  // El archivo puede ser grande y el analisis tarda, asi que aqui el plazo es
+  // largo: lo que no puede es no haberlo.
   const response = await fetch(`${baseUrl}/transcribe`, {
     method: "POST",
     body: file,
     headers: { "Content-Type": "application/octet-stream" },
+    signal: conPlazo(600_000),
   });
   if (!response.ok) throw new TranscriptionError(await readError(response));
   onProgress?.("Leyendo las notas");
@@ -132,6 +154,7 @@ export async function transcribeLink(
     method: "POST",
     headers: { "Content-Type": "application/json", Prefer: "respond-async" },
     body: JSON.stringify({ source: url }),
+    signal: conPlazo(PLAZO_DE_CONTACTO_MS),
   });
   if (!started.ok) throw new TranscriptionError(await readError(started));
 
@@ -140,9 +163,15 @@ export async function transcribeLink(
 
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollMs));
-    const poll = await fetch(`${baseUrl}/jobs/${id}`);
+    const poll = await fetch(`${baseUrl}/jobs/${id}`, { signal: conPlazo(PLAZO_DE_CONTACTO_MS) });
     if (!poll.ok) throw new TranscriptionError(await readError(poll));
-    const job = (await poll.json()) as { state: string; result?: unknown; error?: string };
+    const job = (await poll.json()) as {
+      state: string;
+      result?: unknown;
+      error?: string;
+      stage?: string;
+      progress?: number;
+    };
     if (job.state === "done") {
       onProgress?.("Leyendo las notas");
       return parseTranscription(job.result);
@@ -150,7 +179,15 @@ export async function transcribeLink(
     if (job.state === "failed") {
       throw new TranscriptionError(job.error ?? "la transcripcion fallo");
     }
-    onProgress?.("Transcribiendo");
+    // El servicio dice en que anda y cuanto lleva. Se pasa tal cual en vez de
+    // una palabra fija: "Transcribiendo" quieto tres minutos no se distingue
+    // de algo colgado.
+    const etapa = typeof job.stage === "string" && job.stage !== "" ? job.stage : "Transcribiendo";
+    const pct =
+      typeof job.progress === "number" && job.progress > 0
+        ? ` ${Math.round(Math.min(1, job.progress) * 100)} %`
+        : "";
+    onProgress?.(etapa + pct);
   }
   throw new TranscriptionError("la transcripcion tardo demasiado");
 }

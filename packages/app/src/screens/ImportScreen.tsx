@@ -21,7 +21,7 @@
  * va.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildSong,
   SourceKind,
@@ -56,6 +56,23 @@ const SOURCE_FOR_KIND: Record<string, SourceKind> = {
 export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   const [link, setLink] = useState("");
   const [stage, setStage] = useState<string | null>(null);
+  const [nombreDeArchivo, setNombreDeArchivo] = useState<string | null>(null);
+  /**
+   * Segundos que lleva corriendo la etapa actual.
+   *
+   * Es lo que separa "va despacio" de "se colgo". Sin un numero que suba, una
+   * palabra fija en pantalla no dice nada: el reloj si.
+   */
+  const [segundos, setSegundos] = useState(0);
+  useEffect(() => {
+    if (stage === null) {
+      setSegundos(0);
+      return;
+    }
+    const desde = Date.now();
+    const id = setInterval(() => setSegundos(Math.round((Date.now() - desde) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [stage === null]);
   const [error, setError] = useState<string | null>(null);
   const [serviceUrl, setServiceUrl] = useState(DEFAULT_SERVICE_URL);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +102,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
     async (file: File) => {
       setError(null);
       const title = file.name.replace(/\.[^.]+$/, "");
+      setNombreDeArchivo(file.name);
       try {
         if (!serviceIsReachable(serviceUrl)) throw new Error("sin servicio alcanzable");
         const transcription = await transcribeFile(file, {
@@ -139,6 +157,20 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
             "metadatos y fragmentos de treinta segundos. Prueba con el mismo " +
             "tema en YouTube."
           : "Ese enlace no es de YouTube, TikTok ni Instagram.",
+      );
+      return;
+    }
+    // Un enlace hay que **descargarlo**, y eso solo lo puede hacer el
+    // servicio. Si no hay forma de llegar a el, se dice aqui y ahora: antes
+    // esto arrancaba una peticion que el navegador bloquea en silencio por ir
+    // de https a http, y la pantalla se quedaba girando sin fin.
+    if (!serviceIsReachable(serviceUrl)) {
+      setError(
+        "Esta pagina va por https y el servicio de transcripcion escucha en " +
+          "http, asi que el navegador no deja llamarlo: es una regla suya, no " +
+          "un fallo que se arregle con codigo. Baja el audio y subelo aqui " +
+          "como archivo -- eso si funciona en la tableta -- o abre la app " +
+          "desde el ordenador donde corre el servicio.",
       );
       return;
     }
@@ -220,10 +252,21 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
       />
 
       <section className="import-panel">
-        <h2>Desde un archivo</h2>
-        <p>mp3, wav, m4a, flac u ogg.</p>
+        <div className="import-panel-cabeza">
+          <span className="import-icono" aria-hidden="true">
+            ♪
+          </span>
+          <div>
+            <h2>Desde un archivo</h2>
+            <p>mp3, wav, m4a, flac u ogg. Funciona tambien en la tableta.</p>
+          </div>
+        </div>
+        {/* El selector del navegador se esconde detras de un boton propio: el
+            de serie dice "ningun archivo seleccionado" en gris y parece que
+            algo falta. */}
         <input
           ref={fileRef}
+          className="visualmente-oculto"
           type="file"
           accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
           disabled={busy}
@@ -232,20 +275,46 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
             if (file) void handleFile(file);
           }}
         />
+        <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>
+          Elegir audio
+        </button>
+        {nombreDeArchivo ? <p className="import-elegido">{nombreDeArchivo}</p> : null}
       </section>
 
       <section className="import-panel">
-        <h2>Desde un enlace</h2>
-        <p>YouTube, TikTok o Instagram.</p>
+        <div className="import-panel-cabeza">
+          <span className="import-icono" aria-hidden="true">
+            ⇥
+          </span>
+          <div>
+            <h2>Desde un enlace</h2>
+            <p>YouTube, TikTok o Instagram.</p>
+          </div>
+        </div>
+        {/* Decirlo *antes* de pulsar. Enterarse de que no se puede despues de
+            pegar la URL y esperar es el camino largo a la misma respuesta. */}
+        {!puedeImportarDeLaRed ? (
+          <p className="import-aviso">
+            Un enlace hay que descargarlo, y eso solo lo hace el servicio de
+            transcripcion. Esta pagina va por https y el servicio escucha en
+            http, asi que el navegador no deja llamarlo. Usa «Desde un archivo»
+            aqui mismo, o abre la app desde el ordenador donde corre el
+            servicio.
+          </p>
+        ) : null}
         <div className="import-row">
           <input
             type="url"
             value={link}
             placeholder="https://www.youtube.com/watch?v=..."
-            disabled={busy}
+            disabled={busy || !puedeImportarDeLaRed}
             onChange={(event) => setLink(event.target.value)}
           />
-          <button type="button" onClick={() => void handleLink()} disabled={busy || !link.trim()}>
+          <button
+            type="button"
+            onClick={() => void handleLink()}
+            disabled={busy || !link.trim() || !puedeImportarDeLaRed}
+          >
             Transcribir
           </button>
         </div>
@@ -265,9 +334,13 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         />
       </details>
 
+      {/* Mientras algo corre se ve que corre: la etapa con su nombre y los
+          segundos que lleva. Una palabra quieta no se distingue de algo
+          colgado, que es justo lo que hay que poder distinguir. */}
       {stage ? (
-        <p className="progress" role="status">
+        <p className="progress" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" /> {stage}…
+          <span className="progress-tiempo">{segundos} s</span>
         </p>
       ) : null}
       {error ? (

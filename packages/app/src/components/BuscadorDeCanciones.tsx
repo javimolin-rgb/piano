@@ -14,7 +14,7 @@
  * resultados de un texto que ya no esta escrito.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   buscarCanciones,
@@ -31,7 +31,6 @@ export interface BuscadorDeCancionesProps {
 }
 
 /** Lo que se espera a que el usuario pare de escribir, en milisegundos. */
-const PAUSA_MS = 350;
 
 function duracion(segundos: number | null): string {
   if (segundos === null) return "";
@@ -59,46 +58,62 @@ export function BuscadorDeCanciones({ onImportar, ocupado }: BuscadorDeCanciones
   const [buscando, setBuscando] = useState(false);
   const [fallo, setFallo] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /**
+   * Lo ya buscado, para no volver a pedirlo.
+   *
+   * Vale sobre todo al corregir una palabra y volver a la de antes, que es lo
+   * normal al buscar un titulo que no se recuerda entero.
+   */
+  const cacheRef = useRef(new Map<string, CancionEncontrada[]>());
 
-  useEffect(() => {
+  /**
+   * Se busca al pulsar, no al teclear.
+   *
+   * El catalogo admite **una consulta por segundo** y contesta 503 en cuanto
+   * se pasa. Buscando mientras se escribe, "River flows in you" gastaba una
+   * consulta por cada pausa entre palabras y casi todas volvian con el
+   * catalogo ocupado: la busqueda parecia rota cuando lo que estaba era
+   * agotada. Un boton gasta una por intento. El producto original tambien
+   * busca al pulsar, con la tecla de lupa del teclado.
+   */
+  const buscar = useCallback(() => {
     const consulta = texto.trim();
-    if (!consulta) {
-      abortRef.current?.abort();
-      setResultados(null);
+    if (!consulta) return;
+
+    abortRef.current?.abort();
+    const enCache = cacheRef.current.get(consulta.toLowerCase());
+    if (enCache) {
+      setResultados(enCache);
       setFallo(null);
       setBuscando(false);
       return;
     }
 
-    const temporizador = setTimeout(() => {
-      abortRef.current?.abort();
-      const control = new AbortController();
-      abortRef.current = control;
-      setBuscando(true);
-      setFallo(null);
+    const control = new AbortController();
+    abortRef.current = control;
+    setBuscando(true);
+    setFallo(null);
 
-      buscarCanciones(consulta, { signal: control.signal })
-        .then((lista) => {
-          if (control.signal.aborted) return;
-          setResultados(lista);
-          setBuscando(false);
-        })
-        .catch((error: unknown) => {
-          // Una cancelacion no se ensena: la provoco el propio usuario al
-          // seguir escribiendo, y el estado lo fijara la busqueda que la
-          // sustituye.
-          if (control.signal.aborted) return;
-          setBuscando(false);
-          setResultados(null);
-          setFallo(
-            error instanceof ErrorDeBusqueda
-              ? error.message
-              : "No se pudo buscar en el catalogo.",
-          );
-        });
-    }, PAUSA_MS);
-
-    return () => clearTimeout(temporizador);
+    buscarCanciones(consulta, { signal: control.signal })
+      .then((lista) => {
+        if (control.signal.aborted) return;
+        cacheRef.current.set(consulta.toLowerCase(), lista);
+        setResultados(lista);
+        setBuscando(false);
+      })
+      .catch((error: unknown) => {
+        // Una cancelacion no se ensena: la provoco el propio usuario al
+        // buscar otra cosa, y el estado lo fijara la busqueda que la
+        // sustituye.
+        if (control.signal.aborted) return;
+        setBuscando(false);
+        setResultados(null);
+        setFallo(
+          error instanceof ErrorDeBusqueda
+            ? error.message
+            : "No se pudo buscar en el catalogo.",
+        );
+      });
   }, [texto]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -109,16 +124,32 @@ export function BuscadorDeCanciones({ onImportar, ocupado }: BuscadorDeCanciones
     <section className="import-panel">
       <h2>Buscar una cancion</h2>
       <p>Escribe el nombre y se busca en las plataformas.</p>
-      <div className="import-row">
+      <form
+        className="import-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          buscar();
+        }}
+      >
         <input
           type="search"
           value={texto}
           placeholder="Clair de Lune, Yesterday, River Flows in You…"
           disabled={ocupado}
-          onChange={(event) => setTexto(event.target.value)}
+          onChange={(event) => {
+            setTexto(event.target.value);
+            // Lo de la busqueda anterior deja de valer en cuanto cambia el
+            // texto: ensenar versiones de otra cancion mientras se escribe
+            // esta es peor que no ensenar nada.
+            setResultados(null);
+            setFallo(null);
+          }}
           aria-label="Nombre de la cancion"
         />
-      </div>
+        <button type="submit" disabled={ocupado || !texto.trim() || buscando}>
+          Buscar
+        </button>
+      </form>
 
       {consulta ? (
         <div className="busqueda-directa">

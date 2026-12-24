@@ -14,6 +14,11 @@ export interface LibraryScreenProps {
   songs: readonly Song[];
   /** Fraccion aprendida de cada cancion, de 0 a 1, por id. */
   avance: Readonly<Record<string, number>>;
+  /** False si el navegador no deja guardar: lo importado durara la sesion. */
+  guardaCanciones: boolean;
+  /** Solo lo que el usuario trajo se puede borrar; los ejemplos vuelven. */
+  puedeBorrar: (id: string) => boolean;
+  onBorrar: (song: Song) => void;
   onOpen: (song: Song) => void;
   onImport: () => void;
 }
@@ -57,9 +62,30 @@ export function LibraryScreen(props: LibraryScreenProps) {
         </button>
       </header>
 
+      {/* Avisar de que lo importado no se guarda es importante antes de
+          invertir diez minutos en transcribir una pieza, no despues. */}
+      {!props.guardaCanciones ? (
+        <p className="notice">
+          Este navegador no deja guardar canciones, asi que lo que importes
+          durara hasta que cierres la pagina. En Safari suele ser por estar en
+          navegacion privada.
+        </p>
+      ) : null}
+
       <ul className="song-grid">
         {songs.map((song) => (
-          <li key={song.meta.id}>
+          <li key={song.meta.id} className="song-item">
+            {props.puedeBorrar(song.meta.id) ? (
+              <button
+                type="button"
+                className="song-borrar"
+                title={`Quitar ${song.meta.title} de la biblioteca`}
+                aria-label={`Quitar ${song.meta.title} de la biblioteca`}
+                onClick={() => props.onBorrar(song)}
+              >
+                ×
+              </button>
+            ) : null}
             <button type="button" className="song-card" onClick={() => onOpen(song)}>
               <h2>{song.meta.title}</h2>
               {song.meta.artist ? <p className="song-artist">{song.meta.artist}</p> : null}

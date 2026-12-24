@@ -16,10 +16,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Difficulty,
+  Hand,
   HandFilter,
   PracticeMode,
   PIANO_HIGHEST_MIDI,
   PIANO_LOWEST_MIDI,
+  survivesDifficulty,
   type Midi,
   type Song,
 } from "@anything-piano/core";
@@ -58,6 +60,13 @@ export interface PlayerScreenProps {
 const ALCANCE_MINIMO = 48;
 /** Margen de teclas a cada lado del rango que la pieza usa. */
 const RANGE_PADDING = 2;
+
+/** Lo que se practica, dicho en una linea antes de empezar. */
+const ETIQUETA_DE_MANO: Record<HandFilter, string> = {
+  [HandFilter.Both]: "Las dos manos",
+  [HandFilter.LeftOnly]: "Solo mano izquierda",
+  [HandFilter.RightOnly]: "Solo mano derecha",
+};
 
 export function PlayerScreen(props: PlayerScreenProps) {
   const { song, audio, inputLatencyMs, a4 } = props;
@@ -138,6 +147,65 @@ export function PlayerScreen(props: PlayerScreenProps) {
     vueltasAvisadas.current = 0;
     setSectionIndex(parte);
   }, []);
+
+  /**
+   * Oir la parte antes de tocarla.
+   *
+   * Aprender de oido lo que suena es la mitad del trabajo: con las notas
+   * cayendo pero sin haber oido nunca la frase, el alumno acierta las teclas
+   * sin saber que esta tocando. Suena la parte, al tempo elegido y con el
+   * arreglo elegido, para que lo que se oye sea lo que luego hay que tocar.
+   */
+  const [sonando, setSonando] = useState(false);
+  const finDeEscucha = useRef<number | null>(null);
+
+  const escuchar = useCallback(() => {
+    if (sonando) {
+      audio.detenerTodo();
+      if (finDeEscucha.current !== null) clearTimeout(finDeEscucha.current);
+      setSonando(false);
+      return;
+    }
+    void audio.resume().then(() => {
+      const parte = sectionIndex === null ? null : song.sections[sectionIndex];
+      const desde = parte ? parte.startSec : 0;
+      const hasta = parte ? parte.endSec : song.durationSec;
+      const t0 = audio.currentTime + 0.15;
+      for (const nota of song.notes) {
+        if (nota.startSec < desde || nota.startSec >= hasta) continue;
+        if (!survivesDifficulty(nota, difficulty)) continue;
+        if (handFilter === HandFilter.LeftOnly && nota.hand !== Hand.Left) continue;
+        if (handFilter === HandFilter.RightOnly && nota.hand !== Hand.Right) continue;
+        audio.playNote(
+          nota.midi,
+          t0 + (nota.startSec - desde) / speed,
+          (nota.endSec - nota.startSec) / speed,
+          nota.velocity,
+        );
+      }
+      setSonando(true);
+      finDeEscucha.current = window.setTimeout(
+        () => setSonando(false),
+        ((hasta - desde) / speed + 1) * 1000,
+      );
+    });
+  }, [audio, difficulty, handFilter, sectionIndex, song, sonando, speed]);
+
+  // Empezar a tocar calla la escucha: oir la pieza encima de lo que uno toca
+  // es ruido, no ayuda.
+  useEffect(() => {
+    if (running && sonando) {
+      audio.detenerTodo();
+      setSonando(false);
+    }
+  }, [running, sonando, audio]);
+
+  useEffect(
+    () => () => {
+      if (finDeEscucha.current !== null) clearTimeout(finDeEscucha.current);
+    },
+    [],
+  );
 
   const accompanimentIds = useMemo(
     () => new Set(engine.accompaniment.map((note) => note.id)),
@@ -237,6 +305,26 @@ export function PlayerScreen(props: PlayerScreenProps) {
           ) : null}
         </div>
         <div className="player-actions">
+          <div className="segmented" role="group" aria-label="Dificultad">
+            {([
+              [Difficulty.Easy, "Facil"],
+              [Difficulty.Intermediate, "Media"],
+              [Difficulty.Original, "Original"],
+            ] as const).map(([nivel, texto]) => (
+              <button
+                key={nivel}
+                type="button"
+                className={difficulty === nivel ? "seg seg-on" : "seg"}
+                aria-pressed={difficulty === nivel}
+                onClick={() => setDifficulty(nivel)}
+              >
+                {texto}
+              </button>
+            ))}
+          </div>
+          <button type="button" className={sonando ? "ghost on" : "ghost"} onClick={escuchar}>
+            {sonando ? "Parar" : "Escuchar"}
+          </button>
           <button type="button" className={useMic ? "ghost on" : "ghost"} onClick={() => setUseMic((v) => !v)}>
             {useMic ? "Micro activo" : "Usar micro"}
           </button>
@@ -325,6 +413,17 @@ export function PlayerScreen(props: PlayerScreenProps) {
             <span className="vueltas-cifra">
               {state.repetitionsDone} / {repetitions}
             </span>
+          </div>
+        ) : null}
+
+        {/* Que mano toca, antes de empezar. En el original es lo primero que
+            aparece al entrar en una parte, y con razon: el alumno mira la
+            pantalla llena de notas de dos colores sin saber cuales son suyas.
+            No intercepta el raton: es un cartel, no un dialogo. */}
+        {!running && !state.finished && state.repetitionsDone === 0 && state.stats.notesHit === 0 ? (
+          <div className="player-mano">
+            <strong>{ETIQUETA_DE_MANO[handFilter]}</strong>
+            <span>Pulsa «Tocar» cuando estes listo</span>
           </div>
         ) : null}
 
