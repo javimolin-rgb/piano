@@ -106,10 +106,10 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 329 pruebas
+npm install && npm run build && npm test     # 330 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
-cd services/transcription && pip install -e . && python -m pytest   # 106 pruebas
+cd services/transcription && pip install -e . && python -m pytest   # 103 pruebas
 python -m anything_piano.server               # el servicio, en el puerto 8765
 ```
 
