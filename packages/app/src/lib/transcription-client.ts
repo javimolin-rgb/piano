@@ -139,52 +139,50 @@ export async function transcribeFile(
   }: { baseUrl?: string; token?: string; onProgress?: Progress } = {},
 ): Promise<TranscriptionResult> {
   onProgress?.("Enviando el audio");
-  // El archivo puede ser grande y el analisis tarda, asi que aqui el plazo es
-  // largo: lo que no puede es no haberlo.
-  const response = await fetch(`${baseUrl}/transcribe`, {
+  // Se pide como trabajo, igual que un enlace. Antes esta ruta esperaba con la
+  // peticion abierta: con el servicio en el propio ordenador y un archivo
+  // corto da igual, pero contra un servicio remoto y una pieza de tres
+  // minutos son varios minutos con una palabra fija en pantalla -- justo lo
+  // que no se distingue de algo colgado.
+  //
+  // El plazo de subida es largo porque el archivo puede serlo; lo que no
+  // puede es no haberlo.
+  const started = await fetch(`${baseUrl}/transcribe`, {
     method: "POST",
     body: file,
-    headers: conLlave(token, { "Content-Type": "application/octet-stream" }),
+    headers: conLlave(token, {
+      "Content-Type": "application/octet-stream",
+      Prefer: "respond-async",
+    }),
     signal: conPlazo(600_000),
   });
-  if (!response.ok) throw new TranscriptionError(await readError(response));
-  onProgress?.("Leyendo las notas");
-  return parseTranscription(await response.json());
+  if (!started.ok) throw new TranscriptionError(await readError(started));
+  return esperarTrabajo(started, { baseUrl, token, onProgress });
 }
 
 /**
- * Transcribe desde un enlace.
+ * Sigue un trabajo hasta que acaba, contando por donde va.
  *
- * Usa el modo asincrono del servicio, que es como funciona el original: la
- * descarga mas la transcripcion rondan el minuto, asi que la peticion devuelve
- * un identificador y el estado se consulta aparte. Mantener la peticion abierta
- * un minuto es pedirle a cualquier proxy que la corte por el camino.
+ * El servicio contesta con un identificador y el estado se consulta aparte:
+ * mantener abierta una peticion que dura minutos es pedirle a cualquier proxy
+ * que la corte por el camino.
  */
-export async function transcribeLink(
-  url: string,
+async function esperarTrabajo(
+  started: Response,
   {
-    baseUrl = DEFAULT_SERVICE_URL,
+    baseUrl,
     token,
     onProgress,
     pollMs = 1500,
-    timeoutMs = 300_000,
+    timeoutMs = 600_000,
   }: {
-    baseUrl?: string;
+    baseUrl: string;
     token?: string;
     onProgress?: Progress;
     pollMs?: number;
     timeoutMs?: number;
-  } = {},
+  },
 ): Promise<TranscriptionResult> {
-  onProgress?.("Descargando el audio");
-  const started = await fetch(`${baseUrl}/transcribe-link`, {
-    method: "POST",
-    headers: conLlave(token, { "Content-Type": "application/json", Prefer: "respond-async" }),
-    body: JSON.stringify({ source: url }),
-    signal: conPlazo(PLAZO_DE_CONTACTO_MS),
-  });
-  if (!started.ok) throw new TranscriptionError(await readError(started));
-
   const { id } = (await started.json()) as { id: string };
   const deadline = Date.now() + timeoutMs;
 
@@ -209,9 +207,8 @@ export async function transcribeLink(
     if (job.state === "failed") {
       throw new TranscriptionError(job.error ?? "la transcripcion fallo");
     }
-    // El servicio dice en que anda y cuanto lleva. Se pasa tal cual en vez de
-    // una palabra fija: "Transcribiendo" quieto tres minutos no se distingue
-    // de algo colgado.
+    // El servicio dice en que anda y cuanto lleva; se pasa tal cual. Una
+    // palabra fija quieta tres minutos no se distingue de algo colgado.
     const etapa = typeof job.stage === "string" && job.stage !== "" ? job.stage : "Transcribiendo";
     const pct =
       typeof job.progress === "number" && job.progress > 0
@@ -220,4 +217,39 @@ export async function transcribeLink(
     onProgress?.(etapa + pct);
   }
   throw new TranscriptionError("la transcripcion tardo demasiado");
+}
+
+/**
+ * Transcribe desde un enlace.
+ *
+ * Usa el modo asincrono del servicio, que es como funciona el original: la
+ * descarga mas la transcripcion rondan el minuto, asi que la peticion devuelve
+ * un identificador y el estado se consulta aparte. Mantener la peticion abierta
+ * un minuto es pedirle a cualquier proxy que la corte por el camino.
+ */
+export async function transcribeLink(
+  url: string,
+  {
+    baseUrl = DEFAULT_SERVICE_URL,
+    token,
+    onProgress,
+    pollMs = 1500,
+    timeoutMs = 600_000,
+  }: {
+    baseUrl?: string;
+    token?: string;
+    onProgress?: Progress;
+    pollMs?: number;
+    timeoutMs?: number;
+  } = {},
+): Promise<TranscriptionResult> {
+  onProgress?.("Descargando el audio");
+  const started = await fetch(`${baseUrl}/transcribe-link`, {
+    method: "POST",
+    headers: conLlave(token, { "Content-Type": "application/json", Prefer: "respond-async" }),
+    body: JSON.stringify({ source: url }),
+    signal: conPlazo(PLAZO_DE_CONTACTO_MS),
+  });
+  if (!started.ok) throw new TranscriptionError(await readError(started));
+  return esperarTrabajo(started, { baseUrl, token, onProgress, pollMs, timeoutMs });
 }

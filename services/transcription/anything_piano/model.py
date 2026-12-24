@@ -31,6 +31,8 @@ esta detras, y cambiar de uno a otro no toca ni una linea del resto.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -83,8 +85,17 @@ class TranscriptionModel(Protocol):
 
     name: str
 
-    def predict(self, audio: np.ndarray, sample_rate: int) -> Posteriorgram:
-        """Devuelve los tres posteriorgramas para una senal mono."""
+    def predict(
+        self,
+        audio: np.ndarray,
+        sample_rate: int,
+        *,
+        progress: Callable[[float], None] | None = None,
+    ) -> Posteriorgram:
+        """Devuelve los tres posteriorgramas para una senal mono.
+
+        :param progress: fraccion hecha, de 0 a 1, si el modelo sabe decirlo.
+        """
         ...
 
 
@@ -203,9 +214,17 @@ class SpectralBaselineModel:
             )
         return self._kernels[sample_rate]
 
-    def predict(self, audio: np.ndarray, sample_rate: int) -> Posteriorgram:
+    def predict(
+        self,
+        audio: np.ndarray,
+        sample_rate: int,
+        *,
+        progress: Callable[[float], None] | None = None,
+    ) -> Posteriorgram:
         kernel = self._kernel(sample_rate)
-        cqt = kernel.transform(audio, self.hop_size)  # (n_frames, n_bins)
+        # La CQT es casi todo el tiempo de una transcripcion, asi que su avance
+        # es el avance que vale la pena contar.
+        cqt = kernel.transform(audio, self.hop_size, progress=progress)  # (n_frames, n_bins)
         frame_rate = sample_rate / self.hop_size
 
         per_key = self._collapse_to_semitones(cqt, kernel)

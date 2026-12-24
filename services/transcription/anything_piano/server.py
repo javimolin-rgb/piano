@@ -54,6 +54,12 @@ class Job:
     state: str = "pending"  # pending | done | failed
     result: dict[str, Any] | None = None
     error: str | None = None
+    #: Que esta haciendo ahora mismo, en palabras que el cliente ensena tal
+    #: cual. Sin esto, la pantalla pone "Transcribiendo" y no se mueve en
+    #: varios minutos, que es indistinguible de algo colgado.
+    stage: str = "En cola"
+    #: Fraccion hecha de la etapa, de 0 a 1.
+    progress: float = 0.0
 
 
 @dataclass
@@ -79,7 +85,11 @@ class JobStore:
             return self.jobs.get(job_id)
 
 
-def _transcribe_bytes(payload: bytes, config: TranscriptionConfig) -> dict[str, Any]:
+def _transcribe_bytes(
+    payload: bytes,
+    config: TranscriptionConfig,
+    job: Job | None = None,
+) -> dict[str, Any]:
     """Escribe el cuerpo a un temporal y lo transcribe.
 
     Pasa por disco porque los decodificadores de mp3 y m4a esperan un archivo, y
@@ -89,8 +99,20 @@ def _transcribe_bytes(payload: bytes, config: TranscriptionConfig) -> dict[str, 
     with NamedTemporaryFile(suffix=".audio", delete=True) as handle:
         handle.write(payload)
         handle.flush()
-        result = transcribe(Path(handle.name), config=config)
+        result = transcribe(Path(handle.name), config=config, progress=_avisar(job, "Analizando"))
     return result.to_dict()
+
+
+def _avisar(job: Job | None, etapa: str):
+    """Devuelve la funcion con la que el motor cuenta por donde va."""
+    if job is None:
+        return None
+
+    def anotar(fraccion: float) -> None:
+        job.stage = etapa
+        job.progress = fraccion
+
+    return anotar
 
 
 def _token_ok(presentado: str | None, esperado: str) -> bool:
@@ -224,7 +246,12 @@ class Handler(BaseHTTPRequestHandler):
             if job is None:
                 self._send(HTTPStatus.NOT_FOUND, {"error": "no existe ese trabajo"})
                 return
-            payload: dict[str, Any] = {"id": job.id, "state": job.state}
+            payload: dict[str, Any] = {
+                "id": job.id,
+                "state": job.state,
+                "stage": job.stage,
+                "progress": round(job.progress, 3),
+            }
             if job.result is not None:
                 payload["result"] = job.result
             if job.error is not None:
@@ -252,9 +279,9 @@ class Handler(BaseHTTPRequestHandler):
             except (json.JSONDecodeError, KeyError, TypeError):
                 self._send(HTTPStatus.BAD_REQUEST, {"error": 'se esperaba {"source": "..."}'})
                 return
-            work = lambda: _transcribe_link(locator, self.config)  # noqa: E731
+            work = lambda job=None: _transcribe_link(locator, self.config, job)  # noqa: E731
         else:
-            work = lambda: _transcribe_bytes(body, self.config)  # noqa: E731
+            work = lambda job=None: _transcribe_bytes(body, self.config, job)  # noqa: E731
 
         if (self.headers.get("Prefer") or "").strip() == "respond-async":
             job = self.store.create()
@@ -270,9 +297,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
 
-def _transcribe_link(locator: str, config: TranscriptionConfig) -> dict[str, Any]:
+def _transcribe_link(
+    locator: str,
+    config: TranscriptionConfig,
+    job: Job | None = None,
+) -> dict[str, Any]:
+    if job is not None:
+        # La descarga no sabe decir cuanto lleva -- es yt-dlp por dentro --
+        # pero decir *que* se esta descargando ya separa "va" de "colgado".
+        job.stage, job.progress = "Descargando el audio", 0.0
     signal, source = resolve(locator)
-    result = transcribe(signal, sample_rate=22050, config=config)
+    result = transcribe(signal, sample_rate=22050, config=config, progress=_avisar(job, "Analizando"))
     payload = result.to_dict()
     payload["sourceKind"] = source.kind.value
     # Con una busqueda por nombre el usuario no eligio el video: lo eligio
@@ -287,7 +322,8 @@ def _transcribe_link(locator: str, config: TranscriptionConfig) -> dict[str, Any
 
 def _run_job(job: Job, work: Any) -> None:
     try:
-        job.result = work()
+        job.result = work(job)
+        job.stage, job.progress = "Listo", 1.0
         job.state = "done"
     except Exception as exc:
         job.error = str(exc)

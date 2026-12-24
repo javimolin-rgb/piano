@@ -72,6 +72,8 @@ de muestreo mas altas la ventana que pide el bin grave crece.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 from scipy import sparse
 
@@ -81,6 +83,15 @@ from .schema import PIANO_HIGHEST_MIDI, PIANO_LOWEST_MIDI
 def midi_to_freq(midi: float | np.ndarray, a4: float = 440.0):
     """Frecuencia de una nota MIDI. f(m) = A4 * 2^((m-69)/12)."""
     return a4 * np.power(2.0, (np.asarray(midi, dtype=float) - 69.0) / 12.0)
+
+
+#: Fotogramas por lote en `CQTKernel.transform`.
+#:
+#: Cada lote ocupa `lote x n_fft` numeros complejos: con 512 y una ventana de
+#: 16384 son unos 67 MB, que caben en cualquier sitio. Subirlo no acelera -- el
+#: cuello es el producto con el nucleo, que ya esta vectorizado -- y bajarlo
+#: mucho si penaliza, porque cada lote paga el coste fijo de las llamadas.
+FRAMES_POR_LOTE = 512
 
 
 class CQTKernel:
@@ -182,7 +193,13 @@ class CQTKernel:
         spec = np.fft.rfft(frame[: self.fft_size])
         return np.abs(self._kernel @ spec)
 
-    def transform(self, signal_in: np.ndarray, hop_size: int) -> np.ndarray:
+    def transform(
+        self,
+        signal_in: np.ndarray,
+        hop_size: int,
+        *,
+        progress: Callable[[float], None] | None = None,
+    ) -> np.ndarray:
         """CQT de una senal completa.
 
         Los fotogramas van centrados: el fotograma i se centra en la muestra
@@ -190,10 +207,16 @@ class CQTKernel:
         analisis cubre la pieza entera, incluida la primera nota, en lugar de
         empezar media ventana mas tarde.
 
-        Todo el calculo va en dos pasos vectorizados (una rfft por lotes y un
-        unico producto disperso) en lugar de fotograma a fotograma, que es lo que
-        lo hace practicable sobre una cancion de varios minutos.
+        El calculo va vectorizado -- una rfft por lotes y un producto disperso,
+        no fotograma a fotograma -- pero **por lotes de fotogramas**, no sobre
+        la cancion entera. Hacerlo de una vez cuesta `n_fotogramas x n_fft`
+        numeros complejos: medido, 2,1 GB de pico con **un solo minuto** de
+        audio, y 3,4 GB solo de espectros con cinco. Eso no es lento, es que no
+        cabe: el proceso muere. Por lotes, el pico no depende de la duracion.
 
+        :param progress: se llama con la fraccion hecha, de 0 a 1. Una
+            transcripcion larga sin esto es una pantalla quieta durante
+            minutos, que no se distingue de algo colgado.
         :returns: matriz (n_frames, n_bins) de magnitudes.
         """
         signal_in = np.asarray(signal_in, dtype=np.float64)
@@ -205,14 +228,23 @@ class CQTKernel:
         padded = np.pad(signal_in, (half, half), mode=pad_mode)
 
         n_frames = 1 + (len(signal_in) - 1) // hop_size
-        starts = np.arange(n_frames) * hop_size
         # Vista por zancadas: los fotogramas solapados comparten memoria en vez
-        # de copiarse, lo que evita multiplicar por N el uso de RAM.
-        frames = np.lib.stride_tricks.sliding_window_view(padded, self.fft_size)[starts]
+        # de copiarse. Hay que recortarla con un *corte* -- inicio:fin:paso --
+        # y no con una lista de posiciones: indexar con una lista es indexado
+        # avanzado, que copia, y la copia es la matriz entera de fotogramas.
+        # Medido con tres minutos de audio: 2,0 GB de copia que no hacia falta.
+        ventanas = np.lib.stride_tricks.sliding_window_view(padded, self.fft_size)
 
-        spectra = np.fft.rfft(frames, axis=1)
-        # (n_bins, n_fft) @ (n_fft, n_frames) -> (n_bins, n_frames), traspuesto.
-        return np.abs((self._kernel @ spectra.T).T)
+        salida = np.empty((n_frames, self.n_bins))
+        for inicio in range(0, n_frames, FRAMES_POR_LOTE):
+            fin = min(inicio + FRAMES_POR_LOTE, n_frames)
+            lote = ventanas[inicio * hop_size : (fin - 1) * hop_size + 1 : hop_size]
+            spectra = np.fft.rfft(lote, axis=1)
+            # (n_bins, n_fft) @ (n_fft, n_lote) -> (n_bins, n_lote), traspuesto.
+            salida[inicio:fin] = np.abs((self._kernel @ spectra.T).T)
+            if progress is not None:
+                progress(fin / n_frames)
+        return salida
 
     def bin_to_midi(self, bin_index: float) -> float:
         """Nota MIDI (fraccionaria) de un indice de bin."""

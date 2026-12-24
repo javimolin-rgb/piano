@@ -284,3 +284,49 @@ def test_en_local_sigue_sin_hacer_falta_llave():
     # que inventarse una llave para nada.
     httpd = serve(port=0)
     httpd.server_close()
+
+
+# -- avance de un trabajo ------------------------------------------------
+
+
+def test_un_trabajo_cuenta_por_donde_va(base_url, wav_bytes):
+    """Etapa y fraccion, no solo "pendiente".
+
+    Una transcripcion de una pieza de tres minutos tarda minutos. Sin esto, el
+    cliente solo sabe "pending" y ensena una palabra fija: indistinguible de
+    algo colgado, que es el fallo que mas veces parece un fallo sin serlo.
+    """
+    estado, cuerpo = post(
+        f"{base_url}/transcribe", wav_bytes, {"Prefer": "respond-async"}
+    )
+    assert estado == 202
+
+    etapas = []
+    for _ in range(120):
+        _, job = get(f"{base_url}/jobs/{cuerpo['id']}")
+        etapas.append((job["stage"], job["progress"]))
+        if job["state"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+
+    assert job["state"] == "done", job.get("error")
+    assert etapas[-1] == ("Listo", 1.0)
+    fracciones = [p for _, p in etapas]
+    assert fracciones == sorted(fracciones), "el avance no puede retroceder"
+    assert {e for e, _ in etapas} & {"En cola", "Analizando", "Listo"}
+
+
+def test_un_trabajo_que_falla_lo_dice(base_url):
+    estado, cuerpo = post(
+        f"{base_url}/transcribe-link",
+        json.dumps({"source": "/no/existe/esto.wav"}).encode(),
+        {"Content-Type": "application/json", "Prefer": "respond-async"},
+    )
+    assert estado == 202
+    for _ in range(60):
+        _, job = get(f"{base_url}/jobs/{cuerpo['id']}")
+        if job["state"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert job["state"] == "failed"
+    assert job["error"]

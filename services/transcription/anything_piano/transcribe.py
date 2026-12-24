@@ -17,6 +17,8 @@ sin ella, la app daria por tocada una repeticion que el usuario no ha tocado.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,6 +86,7 @@ def transcribe(
     sample_rate: int | None = None,
     model: TranscriptionModel | None = None,
     config: TranscriptionConfig | None = None,
+    progress: Callable[[float], None] | None = None,
 ) -> TranscriptionResult:
     """Transcribe una grabacion.
 
@@ -91,6 +94,9 @@ def transcribe(
     :param sample_rate: obligatorio si `source` es una senal.
     :param model: modelo a usar; por defecto, el de procesado de senal.
     :param config: parametros de decodificacion.
+    :param progress: fraccion hecha, de 0 a 1. Transcribir una cancion de tres
+        minutos lleva minutos; sin esto, quien espera no puede distinguir si
+        avanza o se colgo.
     """
     cfg = config or TranscriptionConfig()
     engine = model or SpectralBaselineModel(a4=cfg.a4)
@@ -106,7 +112,7 @@ def transcribe(
     if audio.size == 0:
         return _empty_result(engine)
 
-    posteriorgram = engine.predict(audio, sr)
+    posteriorgram = engine.predict(audio, sr, progress=progress)
     notes = decode_notes(posteriorgram, cfg)
 
     if not notes:

@@ -109,7 +109,7 @@ cosa.
 npm install && npm run build && npm test     # 329 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
-cd services/transcription && pip install -e . && python -m pytest   # 98 pruebas
+cd services/transcription && pip install -e . && python -m pytest   # 106 pruebas
 python -m anything_piano.server               # el servicio, en el puerto 8765
 ```
 
