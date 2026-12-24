@@ -63,7 +63,16 @@ export interface PracticeOptions {
   difficulty: Difficulty;
   /** Seccion a practicar, o null para la cancion entera. */
   sectionIndex: number | null;
-  /** Repetir la seccion al terminar. */
+  /**
+   * Veces que hay que tocar la seccion antes de darla por hecha.
+   *
+   * Aprender una frase es repetirla, no tocarla una vez: el producto que se
+   * recrea hace tres pasadas por seccion antes de pasar a la siguiente. Vive
+   * en el motor y no en la pantalla porque el final de una pasada lo sabe el
+   * motor -- y ahi se puede medir.
+   */
+  repetitions: number;
+  /** Repetir sin fin al terminar las repeticiones pedidas. */
   loop: boolean;
   /** Cuenta atras antes de empezar, en negras. */
   countInBeats: number;
@@ -77,6 +86,7 @@ export const DEFAULT_PRACTICE_OPTIONS: PracticeOptions = {
   speed: 1,
   difficulty: Difficulty.Original,
   sectionIndex: null,
+  repetitions: 1,
   loop: false,
   countInBeats: 4,
   matcher: {},
@@ -127,6 +137,8 @@ export interface PracticeState {
   pendingMidis: Midi[];
   /** Alturas del evento activo ya tocadas. */
   satisfiedMidis: Midi[];
+  /** Pasadas completas de la seccion. Va de 0 a `repetitions`. */
+  repetitionsDone: number;
   finished: boolean;
   stats: PracticeStats;
   /** Veredicto por id de nota, para colorear el piano roll. */
@@ -143,11 +155,11 @@ interface ExpectedEvent {
 export class PracticeEngine {
   private readonly song: Song;
   private options: PracticeOptions;
-  private readonly expectedEvents: ExpectedEvent[];
+  private expectedEvents: ExpectedEvent[];
   private readonly windows: TimingWindows;
 
   private songTimeSec: Seconds;
-  private readonly endSec: Seconds;
+  private endSec: Seconds;
   private lastSessionSec: Seconds | null = null;
 
   private cursor = 0;
@@ -157,10 +169,17 @@ export class PracticeEngine {
   /** Notas tocadas antes de que su evento se activara. */
   private prefire: PlayedNote[] = [];
 
-  private readonly stats = emptyStats();
+  private stats = emptyStats();
   private deltaSum = 0;
   private deltaCount = 0;
   private readonly judgements = new Map<number, NoteJudgement>();
+  /**
+   * Pasadas ya cerradas con un reinicio. La pasada en curso no esta aqui: se
+   * cuenta aparte mirando el cursor, para que una seccion terminada cuente
+   * como hecha en el mismo instante en que se toca su ultima nota, sin
+   * esperar a que el reloj pase del final.
+   */
+  private pasadasPrevias = 0;
 
   constructor(song: Song, options: Partial<PracticeOptions> = {}) {
     this.song = song;
@@ -221,7 +240,16 @@ export class PracticeEngine {
     if (this.options.mode === PracticeMode.Follow) this.expireLateEvents();
 
     if (this.songTimeSec >= this.endSec && this.cursor >= this.expectedEvents.length) {
-      if (this.options.loop) this.restart();
+      const hechas = this.contarPasadas();
+      if (hechas < this.options.repetitions) {
+        this.pasadasPrevias = hechas;
+        this.restart();
+      } else if (this.options.loop) {
+        // En bucle, al completar la tanda se empieza a contar otra vez: el
+        // bucle es "sigue repitiendo", no "repite tres veces y para".
+        this.pasadasPrevias = 0;
+        this.restart();
+      }
     }
 
     return this.snapshot();
@@ -258,8 +286,61 @@ export class PracticeEngine {
   }
 
   /** Cambia opciones en caliente (velocidad, mano, modo). */
+  /**
+   * Cambia opciones en caliente.
+   *
+   * Hay dos clases de opcion y confundirlas costaba caro. La velocidad, el
+   * modo o el bucle solo cambian *como* se toca lo que ya esta preparado: con
+   * guardarlas basta. La seccion, la dificultad y la mano cambian **que notas
+   * se esperan**, y esa lista se calcula una vez. Guardarlas sin mas dejaba
+   * al motor pidiendo las notas de antes: elegir otra parte parecia funcionar
+   * -- la pantalla cambiaba -- y el motor seguia en la anterior.
+   */
   setOptions(patch: Partial<PracticeOptions>): void {
-    this.options = { ...this.options, ...patch };
+    const antes = this.options;
+    this.options = { ...antes, ...patch };
+
+    const cambioSeccion =
+      patch.sectionIndex !== undefined && patch.sectionIndex !== antes.sectionIndex;
+    const cambioEstructura =
+      cambioSeccion ||
+      (patch.difficulty !== undefined && patch.difficulty !== antes.difficulty) ||
+      (patch.handFilter !== undefined && patch.handFilter !== antes.handFilter);
+    if (cambioEstructura) this.reconstruir(cambioSeccion);
+  }
+
+  /** Rehace la lista de notas esperadas tras un cambio de estructura. */
+  private reconstruir(cambioSeccion: boolean): void {
+    const section =
+      this.options.sectionIndex === null
+        ? null
+        : (this.song.sections[this.options.sectionIndex] ?? null);
+    const rangeStart = section ? section.startSec : 0;
+    const rangeEnd = section ? section.endSec : this.song.durationSec;
+
+    this.expectedEvents = buildExpectedEvents(this.song, this.options, rangeStart, rangeEnd);
+    this.endSec = rangeEnd;
+
+    if (cambioSeccion) {
+      // Otra parte es otro ejercicio: el reloj va a su principio, las vueltas
+      // vuelven a cero y la puntuacion empieza de nuevo, porque la que habia
+      // era de lo anterior y mezclarlas no mide nada.
+      this.songTimeSec = rangeStart;
+      this.pasadasPrevias = 0;
+      this.stats = emptyStats();
+      this.deltaSum = 0;
+      this.deltaCount = 0;
+    }
+    this.stats.notesExpected = this.expectedEvents.reduce((s, e) => s + e.notes.length, 0);
+
+    // El cursor se recoloca en el primer evento que aun no ha pasado: quien
+    // baja la dificultad a mitad de un pasaje sigue donde estaba.
+    const i = this.expectedEvents.findIndex((e) => e.startSec >= this.songTimeSec);
+    this.cursor = i < 0 ? this.expectedEvents.length : i;
+    this.matcherForCursor = null;
+    this.waiting = false;
+    this.prefire = [];
+    this.judgements.clear();
   }
 
   // ------------------------------------------------------------------
@@ -403,6 +484,17 @@ export class PracticeEngine {
     this.waiting = false;
     this.prefire = [];
     this.sustain.reset();
+    // Los veredictos se borran en cada pasada. Son de *esta* vuelta: si no se
+    // limpian, la segunda repeticion empieza con todas las notas ya pintadas
+    // de verde y no se ve lo que se acaba de tocar. Las estadisticas, en
+    // cambio, se acumulan: la puntuacion es de la sesion entera.
+    this.judgements.clear();
+  }
+
+  /** Pasadas completas, contando la de ahora si ya se toco su ultimo evento. */
+  private contarPasadas(): number {
+    const enCurso = this.cursor >= this.expectedEvents.length ? 1 : 0;
+    return this.pasadasPrevias + enCurso;
   }
 
   private snapshot(): PracticeState {
@@ -419,7 +511,8 @@ export class PracticeEngine {
       currentEventIndex: ev ? ev.eventIndex : null,
       pendingMidis,
       satisfiedMidis,
-      finished: this.cursor >= this.expectedEvents.length,
+      repetitionsDone: this.contarPasadas(),
+      finished: this.contarPasadas() >= this.options.repetitions,
       stats: { ...this.stats, grades: { ...this.stats.grades } },
       judgements: new Map(this.judgements),
     };

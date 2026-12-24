@@ -106,7 +106,7 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 273 pruebas
+npm install && npm run build && npm test     # 301 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
 cd services/transcription && pip install -e . && python -m pytest   # 90 pruebas
@@ -131,6 +131,30 @@ al que llamar.
 | [07 — Modelo de datos](docs/07-modelo-de-datos.md) | Los tipos que atraviesan el sistema |
 
 ---
+
+## Como se aprende una cancion aqui
+
+Una pieza no se aprende tocandola entera. Se trocea en partes de un par de
+compases, se repite cada una **tres veces** y solo entonces se pasa a la
+siguiente. Esa es la diferencia entre practicar y estrellarse, y por eso las
+partes son la **puerta de entrada** a una cancion y no una opcion escondida en
+un menu: al abrir una pieza lo primero que se ve es en que parte vas.
+
+- Cada parte guarda **cuantas vueltas** lleva, no un "hecha" de si o no, asi
+  que dejarla a las dos no pierde esas dos.
+- El progreso vive en el dispositivo. Practicar una frase hoy y la siguiente
+  manana es lo normal; sin guardarlo, cada visita empieza de cero y la
+  pantalla no puede decir cual toca ahora.
+- Al terminar la tanda, el camino evidente es la parte siguiente. Aprender una
+  pieza es encadenar partes.
+- La **cancion entera** sigue ahi, sin repeticiones, para cuando ya te sabes
+  las partes: eso es tocar, no aprender.
+
+Medir esto destapo un fallo que llevaba tiempo escondido: la lista de notas
+que el motor espera se calculaba **una sola vez**, al crearlo. Cambiar de
+parte, de mano o de dificultad guardaba la opcion nueva y dejaba al motor
+pidiendo las notas de antes. Parecia funcionar porque la pantalla si cambiaba.
+Ahora esas tres opciones rehacen la lista, y hay seis pruebas que lo fijan.
 
 ## Las cuatro preguntas del encargo
 

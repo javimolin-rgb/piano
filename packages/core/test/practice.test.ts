@@ -513,3 +513,229 @@ describe("el tiempo solo se mide donde significa algo", () => {
     assert.ok(s.stats.meanDeltaMs > 0, "debe registrar que llego tarde");
   });
 });
+
+describe("repeticiones de una seccion", () => {
+  /**
+   * Toca la pieza entera una vez y deja que el motor cierre la pasada.
+   *
+   * Las notas se sellan con el reloj de *cancion* que el propio motor dice,
+   * no con el de la sesion: a partir de la segunda vuelta los dos relojes ya
+   * no coinciden -- la sesion sigue corriendo y la cancion vuelve al
+   * principio -- y una nota sellada con el de la sesion llega siempre tarde.
+   */
+  function pasada(e: PracticeEngine, desde: number): number {
+    let t = desde;
+    for (let n = 0; n < 2; n += 1) {
+      let s = e.tick(t);
+      while (!s.isWaiting && t < desde + 20) {
+        t += 0.1;
+        s = e.tick(t);
+      }
+      e.noteOn(played(s.pendingMidis[0]!, s.songTimeSec));
+      t += 0.1;
+    }
+    t += 2;
+    e.tick(t);
+    return t;
+  }
+
+  test("una sola pasada termina la sesion, como antes", () => {
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, { mode: PracticeMode.Wait, countInBeats: 0 });
+    e.tick(0);
+    e.tick(0.5);
+    e.noteOn(played(60, 0.5));
+    e.tick(1.0);
+    const s = e.noteOn(played(62, 1.0));
+    assert.equal(s.repetitionsDone, 1);
+    assert.ok(s.finished);
+  });
+
+  test("con tres repeticiones no termina hasta la tercera", () => {
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      repetitions: 3,
+    });
+    let t = 0;
+    const vistas: Array<[number, boolean]> = [];
+    for (let i = 0; i < 3; i += 1) {
+      t = pasada(e, t);
+      const s = e.tick(t);
+      vistas.push([s.repetitionsDone, s.finished]);
+    }
+    assert.deepEqual(vistas, [
+      [1, false],
+      [2, false],
+      [3, true],
+    ]);
+  });
+
+  test("la cuenta no sube sola mientras el motor sigue corriendo al final", () => {
+    // La condicion de final sigue siendo cierta en cada tick posterior. Sin
+    // cuidado, una seccion terminada sumaria una repeticion por fotograma.
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, { mode: PracticeMode.Wait, countInBeats: 0 });
+    let t = pasada(e, 0);
+    for (let i = 0; i < 20; i += 1) {
+      t += 0.5;
+      e.tick(t);
+    }
+    assert.equal(e.tick(t).repetitionsDone, 1);
+  });
+
+  test("cada repeticion empieza con el piano roll limpio", () => {
+    // Los veredictos son de la pasada en curso. Si no se borran, la segunda
+    // vuelta arranca con todas las notas ya pintadas de acierto y no se ve lo
+    // que se acaba de tocar.
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      repetitions: 2,
+    });
+    e.tick(0);
+    let s = e.tick(0.5);
+    s = e.noteOn(played(60, s.songTimeSec));
+    assert.equal(s.judgements.size, 1, "la nota tocada queda marcada");
+    s = e.tick(1.0);
+    s = e.noteOn(played(62, s.songTimeSec));
+    assert.equal(s.judgements.size, 2, "las dos notas de la pasada estan marcadas");
+
+    // El reloj pasa del final: se cierra la pasada y empieza la siguiente.
+    const fin = e.tick(3.5);
+    assert.equal(fin.repetitionsDone, 1);
+    assert.equal(fin.judgements.size, 0, "la segunda pasada empieza sin veredictos");
+  });
+
+  test("la puntuacion, en cambio, se acumula entre repeticiones", () => {
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      repetitions: 2,
+    });
+    let t = pasada(e, 0);
+    t = pasada(e, t);
+    assert.equal(e.tick(t).stats.notesHit, 4, "dos notas por pasada, dos pasadas");
+  });
+
+  test("el bucle vuelve a contar desde cero al completar la tanda", () => {
+    const song = makeSong([[0.5, 60], [1.0, 62]]);
+    const e = new PracticeEngine(song, {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      repetitions: 2,
+      loop: true,
+    });
+    let t = pasada(e, 0);
+    t = pasada(e, t);
+    const s = e.tick(t);
+    assert.equal(s.repetitionsDone, 0, "la tanda vuelve a empezar");
+    assert.ok(!s.finished, "en bucle no se termina nunca");
+  });
+});
+
+describe("cambiar de opcion sin crear otro motor", () => {
+  /** Dos secciones de dos notas cada una, en 4/4 a 120 bpm (negra = 0,5 s). */
+  function dosPartes(): Song {
+    const song = makeSong([[0.5, 60], [1.0, 62], [2.5, 64], [3.0, 65]]);
+    return {
+      ...song,
+      sections: [
+        { ...song.sections[0]!, index: 0, label: "A", startSec: 0, endSec: 2, endBeat: 4 },
+        {
+          ...song.sections[0]!,
+          index: 1,
+          label: "B",
+          startSec: 2,
+          endSec: 4,
+          startBeat: 4,
+          endBeat: 8,
+        },
+      ],
+    };
+  }
+
+  test("elegir otra parte cambia las notas que se esperan, no solo la etiqueta", () => {
+    // Antes esto fallaba en silencio: la lista de eventos se calculaba una
+    // vez en el constructor, asi que la pantalla cambiaba de parte y el motor
+    // seguia pidiendo las notas de la anterior.
+    const e = new PracticeEngine(dosPartes(), {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      sectionIndex: 0,
+    });
+    e.tick(0);
+    assert.deepEqual(e.tick(0.5).pendingMidis, [60], "la parte A empieza en 60");
+
+    e.setOptions({ sectionIndex: 1 });
+    const s = e.tick(0.6);
+    assert.deepEqual(s.pendingMidis, [64], "la parte B empieza en 64");
+    assert.ok(Math.abs(s.songTimeSec - 2) < 0.2, `el reloj salta a la parte B: ${s.songTimeSec}`);
+  });
+
+  test("cambiar de parte pone las vueltas y la puntuacion a cero", () => {
+    const e = new PracticeEngine(dosPartes(), {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      sectionIndex: 0,
+    });
+    e.tick(0);
+    e.tick(0.5);
+    e.noteOn(played(60, 0.5));
+    e.tick(1.0);
+    const antes = e.noteOn(played(62, 1.0));
+    assert.equal(antes.repetitionsDone, 1);
+    assert.equal(antes.stats.notesHit, 2);
+
+    e.setOptions({ sectionIndex: 1 });
+    const s = e.tick(1.1);
+    assert.equal(s.repetitionsDone, 0, "la parte nueva no viene aprendida");
+    assert.equal(s.stats.notesHit, 0, "la puntuacion era de la parte anterior");
+    assert.equal(s.stats.notesExpected, 2, "el total es el de la parte nueva");
+    assert.equal(s.judgements.size, 0);
+  });
+
+  test("cambiar de mano en caliente cambia lo que se pide y conserva el sitio", () => {
+    const song = makeSong([[0.5, 48, 72], [1.0, 50, 74]]);
+    const e = new PracticeEngine(song, { mode: PracticeMode.Wait, countInBeats: 0 });
+    e.tick(0);
+    assert.deepEqual(e.tick(0.5).pendingMidis.sort(), [48, 72], "las dos manos");
+
+    e.setOptions({ handFilter: HandFilter.RightOnly });
+    const s = e.tick(0.5);
+    assert.deepEqual(s.pendingMidis, [72], "solo la derecha");
+    assert.ok(Math.abs(s.songTimeSec - 0.5) < 1e-9, "el reloj no se mueve");
+  });
+
+  test("las opciones que no cambian la lista no rehacen nada", () => {
+    const e = new PracticeEngine(dosPartes(), {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      sectionIndex: 0,
+    });
+    e.tick(0);
+    e.tick(0.5);
+    e.noteOn(played(60, 0.5));
+    const antes = e.tick(0.5);
+    e.setOptions({ speed: 0.5, loop: true, mode: PracticeMode.Follow });
+    const s = e.tick(0.5);
+    assert.equal(s.stats.notesHit, antes.stats.notesHit, "no se pierde la puntuacion");
+    assert.equal(s.judgements.size, antes.judgements.size, "ni los veredictos");
+  });
+
+  test("volver a poner la misma seccion no reinicia nada", () => {
+    const e = new PracticeEngine(dosPartes(), {
+      mode: PracticeMode.Wait,
+      countInBeats: 0,
+      sectionIndex: 0,
+    });
+    e.tick(0);
+    e.tick(0.5);
+    e.noteOn(played(60, 0.5));
+    e.setOptions({ sectionIndex: 0 });
+    assert.equal(e.tick(0.5).stats.notesHit, 1);
+  });
+});

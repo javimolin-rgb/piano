@@ -119,6 +119,7 @@ export function usePracticeEngine(
   );
 
   const speedRef = useRef(initialOptions.speed ?? 1);
+  const opcionesRef = useRef<Partial<PracticeOptions>>(initialOptions);
   const clickedBeatsRef = useRef(new Set<number>());
 
   /**
@@ -190,7 +191,7 @@ export function usePracticeEngine(
   const restart = useCallback(() => {
     pause();
     engineRef.current = new PracticeEngine(song, {
-      ...initialOptions,
+      ...opcionesRef.current,
       speed: speedRef.current,
     });
     elapsedRef.current = 0;
@@ -236,14 +237,30 @@ export function usePracticeEngine(
 
   const setOptions = useCallback((patch: Partial<PracticeOptions>) => {
     if (patch.speed !== undefined) speedRef.current = patch.speed;
+    // Las opciones vigentes se guardan aparte: "Reiniciar" tiene que rehacer
+    // el motor con *estas*, no con las que habia al abrir la cancion. Sin
+    // esto, reiniciar en la parte 3 devolvia a la parte 1 en silencio.
+    opcionesRef.current = { ...opcionesRef.current, ...patch };
     engineRef.current?.setOptions(patch);
-    // Al cambiar de mano o de dificultad, el acompanamiento es otro: lo ya
-    // programado se olvida para que la nueva seleccion pueda sonar.
-    if (patch.handFilter !== undefined || patch.difficulty !== undefined) {
+    // Al cambiar de mano, de dificultad o de parte, el acompanamiento es otro
+    // y el reloj puede haber saltado: lo ya programado se olvida para que la
+    // seleccion nueva pueda sonar.
+    if (
+      patch.handFilter !== undefined ||
+      patch.difficulty !== undefined ||
+      patch.sectionIndex !== undefined
+    ) {
       scheduledRef.current.clear();
+      clickedBeatsRef.current.clear();
     }
     const current = engineRef.current?.state;
-    if (current) setState(current);
+    if (current) {
+      // El reloj de la pantalla sigue al del motor incluso en pausa: cambiar
+      // de parte con la cancion parada tiene que mover el piano roll ya, sin
+      // esperar a que alguien pulse "Tocar".
+      songTimeRef.current = current.songTimeSec;
+      setState(current);
+    }
   }, []);
 
   return {

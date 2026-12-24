@@ -13,7 +13,7 @@
  * lo comparten el roll y el teclado para que la nota caiga sobre su tecla.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Difficulty,
   HandFilter,
@@ -29,11 +29,24 @@ import { Keyboard } from "../components/Keyboard";
 import { PianoRoll } from "../components/PianoRoll";
 import { usePracticeEngine } from "../hooks/usePracticeEngine";
 import { useNoteInput } from "../hooks/useNoteInput";
+import { REPETICIONES_POR_SECCION } from "../lib/progreso";
 import type { AudioEngine } from "../lib/audio-engine";
 
 export interface PlayerScreenProps {
   song: Song;
   audio: AudioEngine;
+  /** Parte que se practica; `null` es la cancion entera. */
+  seccionInicial: number | null;
+  difficulty: Difficulty;
+  onDifficulty: (nivel: Difficulty) => void;
+  /**
+   * Avisa de cada vuelta completa para que se guarde el progreso.
+   *
+   * Lleva la parte porque el reproductor puede cambiar de una a otra sin
+   * volver atras: sin ese dato, las vueltas de la parte 2 se apuntaban en la
+   * 1, que es la que estaba al entrar.
+   */
+  onRepeticiones: (seccion: number, hechas: number) => void;
   /** Latencia de entrada medida en la calibracion, en ms. */
   inputLatencyMs: number;
   a4: number;
@@ -54,10 +67,15 @@ export function PlayerScreen(props: PlayerScreenProps) {
   const [ajustesAbiertos, setAjustesAbiertos] = useState(false);
   const [mode, setMode] = useState(PracticeMode.Wait);
   const [handFilter, setHandFilter] = useState(HandFilter.Both);
-  const [difficulty, setDifficulty] = useState(Difficulty.Easy);
+  // La dificultad vive fuera: se elige en la pantalla de partes y tiene que
+  // seguir elegida al entrar y salir de cada una.
+  const { difficulty, onDifficulty: setDifficulty } = props;
   const [speed, setSpeed] = useState(1);
   const [loop, setLoop] = useState(false);
-  const [sectionIndex, setSectionIndex] = useState<number | null>(null);
+  const [sectionIndex, setSectionIndex] = useState<number | null>(props.seccionInicial);
+  // Practicar una parte son varias vueltas; la cancion entera, una sola. Ahi
+  // esta la diferencia entre aprender una frase y tocarla de corrido.
+  const repetitions = sectionIndex === null ? 1 : REPETICIONES_POR_SECCION;
   const [showFingers, setShowFingers] = useState(true);
   // Los nombres vienen encendidos. Quien se sienta por primera vez delante de
   // una pieza no sabe que tecla es cada barra; quien ya lo sabe los apaga una
@@ -77,6 +95,7 @@ export function PlayerScreen(props: PlayerScreenProps) {
       speed,
       loop,
       sectionIndex,
+      repetitions,
       matcher: { inputLatencyMs },
     },
     audio,
@@ -88,8 +107,37 @@ export function PlayerScreen(props: PlayerScreenProps) {
   // perderia la puntuacion y devolveria el cursor al principio, y quien baja la
   // velocidad en mitad de un pasaje quiere seguir donde estaba.
   useEffect(() => {
-    setOptions({ mode, handFilter, difficulty, speed, loop, sectionIndex });
-  }, [mode, handFilter, difficulty, speed, loop, sectionIndex, setOptions]);
+    setOptions({ mode, handFilter, difficulty, speed, loop, sectionIndex, repetitions });
+  }, [mode, handFilter, difficulty, speed, loop, sectionIndex, repetitions, setOptions]);
+
+  // Cada vuelta completa se apunta. Se avisa al subir la cuenta y no al
+  // terminar la tanda: quien deja la seccion a las dos vueltas vuelve manana y
+  // encuentra dos hechas, no cero.
+  const { onRepeticiones } = props;
+  const vueltasAvisadas = useRef(0);
+  useEffect(() => {
+    if (sectionIndex !== null && state.repetitionsDone > vueltasAvisadas.current) {
+      vueltasAvisadas.current = state.repetitionsDone;
+      onRepeticiones(sectionIndex, state.repetitionsDone);
+    }
+  }, [state.repetitionsDone, sectionIndex, onRepeticiones]);
+
+  /**
+   * La parte que toca despues de esta. Es la siguiente por orden, no la
+   * siguiente sin aprender: quien acaba de terminar la parte 3 espera la 4,
+   * aunque se dejara la 1 a medias hace una semana.
+   */
+  const siguienteParte =
+    sectionIndex !== null && sectionIndex + 1 < song.sections.length ? sectionIndex + 1 : null;
+
+  // Cambiar de parte no reinicia el motor a mano: basta con decirle cual es,
+  // porque el motor ya coloca el reloj al principio de la parte nueva y pone
+  // las vueltas a cero. Reiniciar ademas volveria a la parte de antes, que es
+  // la que el motor tenia cuando nacio.
+  const irA = useCallback((parte: number | null) => {
+    vueltasAvisadas.current = 0;
+    setSectionIndex(parte);
+  }, []);
 
   const accompanimentIds = useMemo(
     () => new Set(engine.accompaniment.map((note) => note.id)),
@@ -260,6 +308,55 @@ export function PlayerScreen(props: PlayerScreenProps) {
         <div className="player-marcador">
           <Hud state={state} />
         </div>
+
+        {/* Las vueltas, arriba y en el centro: es el dato que dice cuanto
+            queda de esta parte, y mirarlo no debe costar salir de las notas.
+            En la cancion entera no hay vueltas que contar, asi que no sale. */}
+        {sectionIndex !== null ? (
+          <div className="player-vueltas" role="status" aria-live="polite">
+            <span className="vueltas-barras" aria-hidden="true">
+              {Array.from({ length: repetitions }, (_, i) => (
+                <span
+                  key={i}
+                  className={i < state.repetitionsDone ? "vuelta vuelta-on" : "vuelta"}
+                />
+              ))}
+            </span>
+            <span className="vueltas-cifra">
+              {state.repetitionsDone} / {repetitions}
+            </span>
+          </div>
+        ) : null}
+
+        {/* Al terminar la tanda, el camino evidente es la parte siguiente, no
+            volver a un menu: aprender una pieza es encadenar partes. */}
+        {state.finished && sectionIndex !== null ? (
+          <div className="player-hecho" role="status">
+            <h2>Parte aprendida</h2>
+            <p>
+              {repetitions} vueltas a los compases{" "}
+              {song.sections[sectionIndex]?.startMeasure}–
+              {song.sections[sectionIndex]?.endMeasure}.
+            </p>
+            <div className="player-hecho-botones">
+              {siguienteParte !== null ? (
+                <button type="button" onClick={() => irA(siguienteParte)}>
+                  Parte {siguienteParte + 1}
+                </button>
+              ) : (
+                <button type="button" onClick={() => irA(null)}>
+                  Tocarla entera
+                </button>
+              )}
+              <button type="button" className="ghost" onClick={restart}>
+                Otra vez
+              </button>
+              <button type="button" className="ghost" onClick={props.onBack}>
+                Ver las partes
+              </button>
+            </div>
+          </div>
+        ) : null}
         {ajustesAbiertos ? (
         <aside className="player-side">
         <Controls

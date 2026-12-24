@@ -12,6 +12,8 @@ import { noteName, type Song } from "@anything-piano/core";
 
 export interface LibraryScreenProps {
   songs: readonly Song[];
+  /** Fraccion aprendida de cada cancion, de 0 a 1, por id. */
+  avance: Readonly<Record<string, number>>;
   onOpen: (song: Song) => void;
   onImport: () => void;
 }
@@ -41,7 +43,8 @@ function durationLabel(seconds: number): string {
   return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-export function LibraryScreen({ songs, onOpen, onImport }: LibraryScreenProps) {
+export function LibraryScreen(props: LibraryScreenProps) {
+  const { songs, onOpen, onImport } = props;
   return (
     <div className="library">
       <header className="library-header">
@@ -60,6 +63,19 @@ export function LibraryScreen({ songs, onOpen, onImport }: LibraryScreenProps) {
             <button type="button" className="song-card" onClick={() => onOpen(song)}>
               <h2>{song.meta.title}</h2>
               {song.meta.artist ? <p className="song-artist">{song.meta.artist}</p> : null}
+              {/* El avance solo aparece cuando hay algo que contar: un 0% en
+                  cada tarjeta de una biblioteca nueva no informa, desanima. */}
+              {(props.avance[song.meta.id] ?? 0) > 0 ? (
+                <p className="song-avance">
+                  <span
+                    className="song-avance-barra"
+                    style={{ width: `${Math.round((props.avance[song.meta.id] ?? 0) * 100)}%` }}
+                  />
+                  <span className="song-avance-cifra">
+                    {Math.round((props.avance[song.meta.id] ?? 0) * 100)}%
+                  </span>
+                </p>
+              ) : null}
               <dl className="song-facts">
                 <div>
                   <dt>Tono</dt>
