@@ -169,15 +169,22 @@ La app publicada va por `https`, y ninguna pagina `https` puede llamar a
 `http://127.0.0.1`. Por eso desde el iPad no se puede importar por enlace
 mientras el servicio solo escuche en este ordenador.
 
-### Un comando
+### Un doble clic
+
+Doble clic en `publicar.command`. O desde una terminal:
 
 ```bash
-./publicar.sh https://TUUSUARIO.github.io/piano/
+./publicar.sh
 ```
 
-Hace una llave nueva, arranca el servicio, abre un tunel `https` hacia el e
-imprime un enlace -- con un codigo QR si hay `qrencode` -- que deja la app
-configurada al abrirlo en la tableta. No hay nada que teclear ahi.
+No hace falta decirle donde esta la app: lo deduce del repositorio. Hace una
+llave nueva, arranca el servicio, abre un tunel `https` hacia el e imprime un
+enlace -- con un codigo QR si hay `qrencode`, y copiado al portapapeles en Mac
+-- que deja la app configurada al abrirlo en la tableta. No hay nada que
+teclear ahi.
+
+Si la app esta publicada en otro sitio, se lo dices:
+`./publicar.sh https://donde/sea/`.
 
 Necesita `cloudflared` (`brew install cloudflared`), y `yt-dlp` y `ffmpeg` para
 los enlaces. Mientras la ventana siga abierta, el iPad importa por enlace;

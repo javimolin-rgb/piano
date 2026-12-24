@@ -383,7 +383,7 @@ Para importar por enlace desde la tableta, el servicio tiene que ir por
 `https`. Un comando lo deja listo:
 
 ```bash
-cd services/transcription && ./publicar.sh https://TUUSUARIO.github.io/piano/
+cd services/transcription && ./publicar.sh
 ```
 
 Imprime un enlace -- y un QR -- que configura la app al abrirlo en la tableta,

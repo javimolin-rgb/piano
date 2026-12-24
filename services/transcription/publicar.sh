@@ -2,7 +2,8 @@
 #
 # Publica el servicio de transcripcion para poder usarlo desde la tableta.
 #
-#     ./publicar.sh https://TUUSUARIO.github.io/piano/
+#     ./publicar.sh                      (deduce la direccion del repositorio)
+#     ./publicar.sh https://otra/sitio/  (o se la das tu)
 #
 # Levanta el servicio con una llave recien hecha, abre un tunel https hacia el,
 # e imprime un enlace que deja la app configurada al abrirlo. No hay nada que
@@ -14,12 +15,34 @@
 
 set -euo pipefail
 
+cd "$(dirname "$0")"
+
+# Sin argumento, la direccion de la app se saca del repositorio: es
+# github.io/<repo> para el duenno del remoto. Pedirsela al usuario cuando esta
+# escrita a dos directorios de aqui es pedirle que copie algo que ya tenemos.
+deducir_url() {
+  local remoto
+  remoto="$(git config --get remote.origin.url 2>/dev/null || true)"
+  [[ -z "$remoto" ]] && return 1
+  python3 - "$remoto" <<'PY'
+import re, sys
+m = re.search(r"github\.com[:/]+([^/]+)/([^/.]+)", sys.argv[1])
+if not m:
+    raise SystemExit(1)
+print(f"https://{m.group(1).lower()}.github.io/{m.group(2)}/")
+PY
+}
+
 APP_URL="${1:-}"
 if [[ -z "$APP_URL" ]]; then
+  APP_URL="$(deducir_url || true)"
+fi
+if [[ -z "$APP_URL" ]]; then
+  echo "no he podido deducir donde esta publicada la app." >&2
   echo "uso: ./publicar.sh https://TUUSUARIO.github.io/piano/" >&2
-  echo "     (la direccion donde tienes publicada la app)" >&2
   exit 2
 fi
+echo "app: $APP_URL"
 
 # El origen es el esquema y el host, sin la ruta: es lo que manda el navegador
 # en la cabecera Origin y lo que el servicio compara.
@@ -27,6 +50,8 @@ ORIGEN="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); p
 
 falta() { echo "falta '$1'. $2" >&2; exit 1; }
 command -v python3 >/dev/null || falta python3 "Instalalo desde python.org."
+python3 -c 'import numpy, scipy, soundfile' 2>/dev/null \
+  || falta "las dependencias de Python" "Ejecuta: pip install -e ."
 command -v cloudflared >/dev/null || falta cloudflared \
   "En Mac: brew install cloudflared. En otros: https://github.com/cloudflare/cloudflared/releases"
 command -v ffmpeg >/dev/null || echo "aviso: sin ffmpeg solo se podran leer .wav. En Mac: brew install ffmpeg" >&2
@@ -40,7 +65,6 @@ PUERTO="${PUERTO:-8765}"
 limpiar() { kill "${PID_SERVICIO:-}" "${PID_TUNEL:-}" 2>/dev/null || true; }
 trap limpiar EXIT INT TERM
 
-cd "$(dirname "$0")"
 echo "arrancando el servicio en el puerto $PUERTO…"
 ANYTHING_PIANO_TOKEN="$LLAVE" ANYTHING_PIANO_ORIGINS="$ORIGEN" \
   python3 -m anything_piano.server --host 127.0.0.1 --port "$PUERTO" \
