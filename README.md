@@ -106,7 +106,7 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 301 pruebas
+npm install && npm run build && npm test     # 317 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
 cd services/transcription && pip install -e . && python -m pytest   # 90 pruebas
@@ -361,3 +361,26 @@ Esto es una recreacion de la **estructura y el funcionamiento**, no una copia:
   de verdad.
 - Los limites medidos estan escritos donde se ven, con una prueba que los fija
   para que se note si cambian.
+
+## Lo que no se puede hacer desde la tableta, y por que
+
+La pagina va por `https` y el servicio de transcripcion escucha en
+`http://127.0.0.1:8765`. Ningun navegador deja que una pagina segura llame a
+una direccion insegura, asi que **desde el iPad no se puede importar por
+enlace**: no es un fallo que se arregle con codigo, es una regla del
+navegador. La pantalla lo dice antes de pulsar, no despues de esperar.
+
+Lo que si funciona en la tableta, de punta a punta y verificado en el sitio
+publicado:
+
+1. Buscar el nombre y abrir la cancion en YouTube, Spotify o Apple Music.
+2. Bajar el audio por los medios de cada uno.
+3. «Desde un archivo»: se transcribe **en el propio dispositivo**, con
+   porcentaje a la vista.
+4. La cancion queda guardada en IndexedDB y sigue ahi al recargar.
+
+El catalogo de busqueda (MusicBrainz) admite una consulta por segundo y
+contesta `503` al pasarse. Por eso se busca al pulsar y no mientras se
+escribe, se reintenta dos veces respetando la cabecera `retry-after`, y lo ya
+buscado se recuerda. Si aun asi esta ocupado, los enlaces a las plataformas
+siguen funcionando: la pantalla lo dice.
