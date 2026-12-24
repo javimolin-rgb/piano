@@ -12,7 +12,13 @@
 import { SourceKind, type TranscriptionResult } from "@anything-piano/core";
 
 /** Base del servicio. En desarrollo, el puerto que levanta `server.py`. */
-export const DEFAULT_SERVICE_URL = "http://127.0.0.1:8765";
+// Se reexporta desde los ajustes, que es donde vive: quien ya lo importaba de
+// aqui no tiene por que enterarse de la mudanza.
+import { DEFAULT_SERVICE_URL } from "./ajustes-servicio";
+
+// Se reexporta porque vive en los ajustes: quien ya lo importaba de aqui no
+// tiene por que enterarse de la mudanza.
+export { DEFAULT_SERVICE_URL };
 
 export type Progress = (stage: string) => void;
 
@@ -113,10 +119,24 @@ function conPlazo(ms: number): AbortSignal | undefined {
     : undefined;
 }
 
+/**
+ * Cabeceras de autenticacion, si hay llave.
+ *
+ * El servicio en el propio ordenador no pide ninguna; el publicado en
+ * internet si, porque descarga lo que le digan y gasta CPU por peticion.
+ */
+function conLlave(token: string | undefined, base: Record<string, string>): Record<string, string> {
+  return token ? { ...base, Authorization: `Bearer ${token}` } : base;
+}
+
 /** Transcribe un archivo subido por el usuario. */
 export async function transcribeFile(
   file: File,
-  { baseUrl = DEFAULT_SERVICE_URL, onProgress }: { baseUrl?: string; onProgress?: Progress } = {},
+  {
+    baseUrl = DEFAULT_SERVICE_URL,
+    token,
+    onProgress,
+  }: { baseUrl?: string; token?: string; onProgress?: Progress } = {},
 ): Promise<TranscriptionResult> {
   onProgress?.("Enviando el audio");
   // El archivo puede ser grande y el analisis tarda, asi que aqui el plazo es
@@ -124,7 +144,7 @@ export async function transcribeFile(
   const response = await fetch(`${baseUrl}/transcribe`, {
     method: "POST",
     body: file,
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: conLlave(token, { "Content-Type": "application/octet-stream" }),
     signal: conPlazo(600_000),
   });
   if (!response.ok) throw new TranscriptionError(await readError(response));
@@ -144,15 +164,22 @@ export async function transcribeLink(
   url: string,
   {
     baseUrl = DEFAULT_SERVICE_URL,
+    token,
     onProgress,
     pollMs = 1500,
     timeoutMs = 300_000,
-  }: { baseUrl?: string; onProgress?: Progress; pollMs?: number; timeoutMs?: number } = {},
+  }: {
+    baseUrl?: string;
+    token?: string;
+    onProgress?: Progress;
+    pollMs?: number;
+    timeoutMs?: number;
+  } = {},
 ): Promise<TranscriptionResult> {
   onProgress?.("Descargando el audio");
   const started = await fetch(`${baseUrl}/transcribe-link`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Prefer: "respond-async" },
+    headers: conLlave(token, { "Content-Type": "application/json", Prefer: "respond-async" }),
     body: JSON.stringify({ source: url }),
     signal: conPlazo(PLAZO_DE_CONTACTO_MS),
   });
@@ -163,7 +190,10 @@ export async function transcribeLink(
 
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollMs));
-    const poll = await fetch(`${baseUrl}/jobs/${id}`, { signal: conPlazo(PLAZO_DE_CONTACTO_MS) });
+    const poll = await fetch(`${baseUrl}/jobs/${id}`, {
+      headers: conLlave(token, {}),
+      signal: conPlazo(PLAZO_DE_CONTACTO_MS),
+    });
     if (!poll.ok) throw new TranscriptionError(await readError(poll));
     const job = (await poll.json()) as {
       state: string;

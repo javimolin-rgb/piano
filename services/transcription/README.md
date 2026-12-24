@@ -162,3 +162,95 @@ metadatos y fragmentos de treinta segundos. La app real tampoco lo ofrece.
 ```bash
 python -m pytest
 ```
+
+## Ponerlo en linea para usarlo desde la tableta
+
+La app publicada va por `https`, y ninguna pagina `https` puede llamar a
+`http://127.0.0.1`. Por eso desde el iPad no se puede importar por enlace
+mientras el servicio solo escuche en este ordenador. Hay dos formas de
+arreglarlo, y **no sirven para lo mismo**.
+
+### Lo primero, porque decide cual elegir
+
+Medido desde una IP de centro de datos: YouTube deja leer los datos del video
+pero devuelve **403 al descargar el audio**. Es el bloqueo que las plataformas
+aplican a las IP de los proveedores de nube, y no se arregla con configuracion.
+
+Es decir:
+
+| | Subir un archivo | Enlace de YouTube |
+|---|---|---|
+| **Servicio en la nube** | funciona | casi seguro que no |
+| **Tunel a este ordenador** | funciona | funciona, porque sale por tu IP de casa |
+
+El servicio en la nube sigue valiendo la pena: transcribe archivos sin que tu
+ordenador este encendido y quita ese trabajo de la tableta. Pero si lo que
+quieres es pegar enlaces de YouTube, el tunel es el camino.
+
+### Opcion A: un tunel a este ordenador (enlaces incluidos)
+
+Arranca el servicio con llave y dejale pasar el origen de la app:
+
+```bash
+ANYTHING_PIANO_TOKEN="$(openssl rand -hex 24)" \
+ANYTHING_PIANO_ORIGINS="https://TUUSUARIO.github.io" \
+python -m anything_piano.server
+```
+
+Apunta la llave que imprime. En otra terminal:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8765
+```
+
+Imprime una direccion `https://algo.trycloudflare.com`. Esa y la llave van en
+«Servicio de transcripcion», dentro de «Importar cancion». Mientras el tunel
+este abierto, el iPad importa por enlace.
+
+El servicio sale a internet por tu conexion de casa, asi que las plataformas lo
+ven como un navegador normal. A cambio, tiene que estar encendido.
+
+### Opcion B: en la nube, siempre disponible
+
+El contenedor esta hecho y lleva ffmpeg y yt-dlp dentro.
+
+```bash
+cd services/transcription
+fly launch --no-deploy --copy-config --name EL-NOMBRE-QUE-QUIERAS
+```
+
+```bash
+fly secrets set ANYTHING_PIANO_TOKEN="$(openssl rand -hex 24)"
+```
+
+```bash
+fly secrets set ANYTHING_PIANO_ORIGINS="https://TUUSUARIO.github.io"
+```
+
+```bash
+fly deploy
+```
+
+Queda en `https://EL-NOMBRE.fly.dev`. Esa direccion y la llave van en el mismo
+sitio de la app. Para verla otra vez: `fly secrets list` solo dice que existe,
+no su valor, asi que guardala al crearla.
+
+En Google Cloud Run es un comando, con el mismo contenedor:
+
+```bash
+gcloud run deploy piano-transcripcion --source . --allow-unauthenticated \
+  --memory 1Gi --set-env-vars ANYTHING_PIANO_ORIGINS=https://TUUSUARIO.github.io \
+  --set-secrets ANYTHING_PIANO_TOKEN=piano-token:latest
+```
+
+### La llave no es opcional
+
+Escuchar fuera de `localhost` sin `ANYTHING_PIANO_TOKEN` **esta prohibido en el
+codigo**: el servidor se niega a arrancar. No es celo. Este servicio descarga
+lo que se le pida y gasta un nucleo por peticion; publicado sin llave es un
+servicio de descargas gratuito para cualquiera que de con la URL, a nombre de
+quien lo monto, y nadie se entera hasta que llega la factura.
+
+`/health` es la unica ruta sin llave, porque el hosting necesita sondearla para
+saber si el contenedor vive y la app la usa para distinguir «no hay nadie ahi»
+de «la llave es otra».

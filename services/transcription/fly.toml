@@ -1,0 +1,46 @@
+# Despliegue en Fly.io. Cambia el nombre y despliega:
+#
+#     fly launch --no-deploy --copy-config --name mi-piano
+#     fly secrets set ANYTHING_PIANO_TOKEN="$(openssl rand -hex 24)"
+#     fly secrets set ANYTHING_PIANO_ORIGINS="https://TUUSUARIO.github.io"
+#     fly deploy
+#
+# La llave va en `secrets` y no aqui: este archivo se sube al repositorio.
+app = "cambia-este-nombre"
+primary_region = "mad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[http_service]
+  internal_port = 8765
+  force_https = true
+  # Sin trafico la maquina se para, y la siguiente peticion la despierta. Son
+  # unos segundos de espera a cambio de no pagar por un servicio que se usa
+  # diez minutos al dia.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    # Transcribir satura un nucleo durante minutos. Dos peticiones a la vez en
+    # una maquina pequena hacen que las dos vayan el doble de lentas y que la
+    # memoria se dispare; es mejor que la segunda espere.
+    type = "requests"
+    hard_limit = 2
+    soft_limit = 1
+
+[[vm]]
+  # scipy y el audio desempaquetado de una cancion de cinco minutos no caben
+  # en 256 MB: con menos, el proceso muere a mitad de transcripcion.
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1
+
+[checks.salud]
+  type = "http"
+  port = 8765
+  path = "/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "20s"

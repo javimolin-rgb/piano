@@ -1,0 +1,2 @@
+[console_scripts]
+anything-piano-transcribe = anything_piano.cli:main

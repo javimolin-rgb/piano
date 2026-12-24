@@ -21,7 +21,7 @@
  * va.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildSong,
   SourceKind,
@@ -29,7 +29,7 @@ import {
 } from "@anything-piano/core";
 import {
   classifyLink,
-  DEFAULT_SERVICE_URL,
+  PLAZO_DE_CONTACTO_MS,
   transcribeFile,
   transcribeLink,
   TranscriptionError,
@@ -41,6 +41,12 @@ import {
 } from "../lib/local-transcription";
 import { BuscadorDeCanciones } from "../components/BuscadorDeCanciones";
 import { type CancionEncontrada, localizadorDeBusqueda } from "../lib/buscar-canciones";
+import {
+  type AjustesDelServicio,
+  esRemoto,
+  guardarAjustes,
+  leerAjustes,
+} from "../lib/ajustes-servicio";
 
 export interface ImportScreenProps {
   onImported: (song: Song) => void;
@@ -80,7 +86,30 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
     return () => clearInterval(id);
   }, [stage === null]);
   const [error, setError] = useState<string | null>(null);
-  const [serviceUrl, setServiceUrl] = useState(DEFAULT_SERVICE_URL);
+  // La URL y la llave se escriben una vez y sobreviven a cerrar la pestana:
+  // en una tableta, volver a teclear una direccion larga en cada visita es
+  // motivo suficiente para no usar el servicio remoto.
+  const almacen = useMemo(() => {
+    try {
+      // Safari en navegacion privada lanza al *acceder*, no al usar.
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }, []);
+  const [ajustes, setAjustes] = useState(() => leerAjustes(almacen));
+  const { url: serviceUrl, token } = ajustes;
+  const cambiarAjustes = useCallback(
+    (patch: Partial<AjustesDelServicio>) => {
+      setAjustes((previos) => {
+        const nuevos = { ...previos, ...patch };
+        guardarAjustes(nuevos, almacen);
+        return nuevos;
+      });
+    },
+    [almacen],
+  );
+  const [estadoServicio, setEstadoServicio] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const finish = useCallback(
@@ -113,6 +142,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         if (!serviceIsReachable(serviceUrl)) throw new Error("sin servicio alcanzable");
         const transcription = await transcribeFile(file, {
           baseUrl: serviceUrl,
+          token,
           onProgress: setStage,
         });
         finish(transcription, title, SourceKind.AudioUpload, file.name);
@@ -150,8 +180,36 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         );
       }
     },
-    [finish, serviceUrl],
+    [finish, serviceUrl, token],
   );
+
+  /**
+   * Comprueba que hay servicio al otro lado antes de confiarle una cancion.
+   *
+   * Sin esto, la primera senal de que la URL esta mal llega despues de subir
+   * el audio y esperar. `/health` no pide llave, asi que distingue "no hay
+   * nadie ahi" de "la llave es otra", que son dos arreglos distintos.
+   */
+  const probarServicio = useCallback(async () => {
+    setEstadoServicio("Probando…");
+    try {
+      const r = await fetch(`${serviceUrl.replace(/\/$/, "")}/health`, {
+        signal: AbortSignal.timeout(PLAZO_DE_CONTACTO_MS),
+      });
+      if (!r.ok) {
+        setEstadoServicio(`Contesta, pero con error ${r.status}.`);
+        return;
+      }
+      const datos = (await r.json()) as { model?: string };
+      setEstadoServicio(`Conectado${datos.model ? ` · ${datos.model}` : ""}.`);
+    } catch {
+      setEstadoServicio(
+        serviceIsReachable(serviceUrl)
+          ? "No contesta. Comprueba la direccion y que este arrancado."
+          : "Esta pagina va por https y esa direccion es http: el navegador no deja.",
+      );
+    }
+  }, [serviceUrl]);
 
   const handleLink = useCallback(async () => {
     setError(null);
@@ -183,6 +241,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
     try {
       const transcription = await transcribeLink(link.trim(), {
         baseUrl: serviceUrl,
+        token,
         onProgress: setStage,
       });
       finish(transcription, link.trim(), SOURCE_FOR_KIND[kind] ?? kind, link.trim());
@@ -197,7 +256,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
             "subelo como archivo.",
       );
     }
-  }, [finish, link, serviceUrl]);
+  }, [finish, link, serviceUrl, token]);
 
   /**
    * Importar una cancion encontrada por su nombre.
@@ -235,7 +294,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         );
       }
     },
-    [finish, serviceUrl],
+    [finish, serviceUrl, token],
   );
 
   const busy = stage !== null;
@@ -326,18 +385,41 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         </div>
       </section>
 
-      <details className="import-panel">
+      <details className="import-panel" open={esRemoto(serviceUrl)}>
         <summary>Servicio de transcripcion</summary>
-        <p>
-          La transcripcion corre en <code>services/transcription</code>. Arrancalo
-          con <code>python -m anything_piano.server</code>.
+        <p className="import-ayuda">
+          En este ordenador: <code>python -m anything_piano.server</code>. Para
+          usarlo desde la tableta tiene que ir por <code>https</code> y llevar
+          llave; en <code>services/transcription/README.md</code> estan las dos
+          formas de conseguirlo.
         </p>
-        <input
-          type="url"
-          value={serviceUrl}
-          onChange={(event) => setServiceUrl(event.target.value)}
-          disabled={busy}
-        />
+        <label className="import-campo">
+          <span>Direccion</span>
+          <input
+            type="url"
+            value={serviceUrl}
+            placeholder="https://mi-servicio.fly.dev"
+            onChange={(event) => cambiarAjustes({ url: event.target.value })}
+            disabled={busy}
+          />
+        </label>
+        <label className="import-campo">
+          <span>Llave</span>
+          <input
+            type="password"
+            value={token}
+            placeholder={esRemoto(serviceUrl) ? "obligatoria fuera de casa" : "no hace falta en local"}
+            autoComplete="off"
+            onChange={(event) => cambiarAjustes({ token: event.target.value })}
+            disabled={busy}
+          />
+        </label>
+        <div className="import-row">
+          <button type="button" disabled={busy} onClick={() => void probarServicio()}>
+            Probar conexion
+          </button>
+          {estadoServicio ? <span className="import-elegido">{estadoServicio}</span> : null}
+        </div>
       </details>
 
       {/* Mientras algo corre se ve que corre: la etapa con su nombre y los

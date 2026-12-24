@@ -218,3 +218,69 @@ def test_un_origen_extra_se_puede_admitir_a_proposito():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# -- llave compartida ----------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def con_llave():
+    """Un servidor con llave, como el que se publica en internet."""
+    httpd = serve(port=0, token="secreta", allow_origins=("https://ejemplo.github.io",))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_sin_llave_no_se_puede_transcribir(con_llave, wav_bytes):
+    estado, cuerpo = post(f"{con_llave}/transcribe", wav_bytes)
+    assert estado == 401
+    assert "llave" in cuerpo["error"]
+
+
+def test_una_llave_equivocada_tampoco(con_llave, wav_bytes):
+    estado, _ = post(f"{con_llave}/transcribe", wav_bytes, {"Authorization": "Bearer otra"})
+    assert estado == 401
+
+
+def test_con_la_llave_correcta_transcribe(con_llave, wav_bytes):
+    estado, cuerpo = post(
+        f"{con_llave}/transcribe", wav_bytes, {"Authorization": "Bearer secreta"}
+    )
+    assert estado == 200
+    assert cuerpo["notes"]
+
+
+def test_la_salud_se_consulta_sin_llave(con_llave):
+    # El hosting sondea esta ruta para saber si el contenedor vive, y la app la
+    # usa para saber si hay servicio. Pedirle llave romperia las dos cosas.
+    estado, cuerpo = get(f"{con_llave}/health")
+    assert estado == 200
+    assert cuerpo["status"] == "ok"
+
+
+def test_consultar_un_trabajo_ajeno_pide_llave(con_llave):
+    estado, _ = get(f"{con_llave}/jobs/cualquiera")
+    assert estado == 401
+
+
+def test_escuchar_fuera_sin_llave_se_rechaza():
+    # El fallo que esto evita es silencioso: un servicio que descarga lo que le
+    # digan, publicado sin llave, es un servicio de descargas gratis a nombre
+    # de quien lo monto.
+    with pytest.raises(ValueError, match="abierto"):
+        serve(port=0, host="0.0.0.0")
+
+
+def test_escuchar_fuera_con_llave_se_permite():
+    httpd = serve(port=0, host="0.0.0.0", token="secreta")
+    httpd.server_close()
+
+
+def test_en_local_sigue_sin_hacer_falta_llave():
+    # Quien clona el repositorio y lo arranca en su portatil no deberia tener
+    # que inventarse una llave para nada.
+    httpd = serve(port=0)
+    httpd.server_close()

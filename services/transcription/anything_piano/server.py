@@ -24,7 +24,9 @@ trabajo que se consulta en `/jobs/<id>`.
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
+import os
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -91,6 +93,25 @@ def _transcribe_bytes(payload: bytes, config: TranscriptionConfig) -> dict[str, 
     return result.to_dict()
 
 
+def _token_ok(presentado: str | None, esperado: str) -> bool:
+    """Compara la llave sin filtrar por donde falla.
+
+    `hmac.compare_digest` tarda lo mismo acierte o no. Con `==`, el tiempo de
+    respuesta delata cuantos caracteres iniciales son correctos, y una llave se
+    adivina letra a letra.
+    """
+    if not esperado:
+        return True
+    if not presentado:
+        return False
+    return hmac.compare_digest(presentado, esperado)
+
+
+def _is_local_host(host: str) -> bool:
+    """Decide si una direccion de escucha solo alcanza a este ordenador."""
+    return host.strip().lower().strip("[]") in ("localhost", "127.0.0.1", "::1")
+
+
 def _is_local_origin(origin: str) -> bool:
     """Decide si un origen es una pagina abierta en este mismo ordenador.
 
@@ -117,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
     config: TranscriptionConfig
     #: Origenes admitidos ademas de los locales. Vacio por defecto.
     extra_origins: tuple[str, ...] = ()
+    #: Llave compartida. Vacia = sin llave, que solo vale escuchando en
+    #: 127.0.0.1. Ver `serve`.
+    token: str = ""
 
     # -- utilidades ------------------------------------------------------
 
@@ -159,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Prefer")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Prefer, Authorization")
         self.send_header("Access-Control-Max-Age", "600")
         self._send_cors()
         self.end_headers()
@@ -177,9 +201,23 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- rutas -----------------------------------------------------------
 
+    def _autorizado(self) -> bool:
+        """Comprueba la llave y, si falta, contesta 401."""
+        cabecera = (self.headers.get("Authorization") or "").strip()
+        presentado = cabecera[7:] if cabecera.lower().startswith("bearer ") else None
+        if _token_ok(presentado, self.token):
+            return True
+        self._send(HTTPStatus.UNAUTHORIZED, {"error": "falta la llave del servicio"})
+        return False
+
     def do_GET(self) -> None:  # noqa: N802
+        # `/health` se deja sin llave a proposito: es como la app averigua si
+        # hay servicio al otro lado, y un hosting necesita poder sondearlo para
+        # saber si el contenedor esta vivo. No dice nada que valga nada.
         if self.path == "/health":
             self._send(HTTPStatus.OK, {"status": "ok", "model": "spectral-baseline-1.0"})
+            return
+        if not self._autorizado():
             return
         if self.path.startswith("/jobs/"):
             job = self.store.get(self.path.removeprefix("/jobs/"))
@@ -196,6 +234,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.NOT_FOUND, {"error": "ruta desconocida"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._autorizado():
+            return
         if self.path not in ("/transcribe", "/transcribe-link"):
             self._send(HTTPStatus.NOT_FOUND, {"error": "ruta desconocida"})
             return
@@ -259,14 +299,28 @@ def serve(
     host: str = "127.0.0.1",
     *,
     allow_origins: tuple[str, ...] = (),
+    token: str = "",
 ) -> ThreadingHTTPServer:
     """Levanta el servidor y lo devuelve sin bloquear.
 
     :param allow_origins: origenes admitidos ademas de los locales. Hace falta
-        solo si la app se sirve desde otro sitio; una pagina `https` no puede
-        llamar a este servicio de todas formas, porque el navegador no deja
-        mezclar `https` con `http`.
+        si la app se sirve desde otro sitio: desde una pagina `https` solo se
+        puede llamar a este servicio si el, a su vez, va por `https`.
+    :param token: llave compartida que toda peticion debe traer en
+        `Authorization: Bearer ...`. Vacia la desactiva.
+    :raises ValueError: si se escucha fuera de `localhost` sin llave.
+
+    Escuchar en `0.0.0.0` sin llave se rechaza aqui y no en la documentacion
+    porque el fallo es grave y silencioso: este servicio descarga lo que le
+    digan y gasta CPU por cada peticion. Publicado sin llave es un servicio de
+    descargas gratis para cualquiera que de con la URL, a nombre de quien lo
+    monto. Nadie se entera hasta que llega la factura o el bloqueo.
     """
+    if not token and not _is_local_host(host):
+        raise ValueError(
+            f"escuchar en {host!r} sin llave deja el servicio abierto a cualquiera; "
+            "pasa token=... (o la variable de entorno ANYTHING_PIANO_TOKEN)"
+        )
     handler = type(
         "BoundHandler",
         (Handler,),
@@ -274,6 +328,7 @@ def serve(
             "store": JobStore(),
             "config": TranscriptionConfig(),
             "extra_origins": tuple(allow_origins),
+            "token": token,
         },
     )
     return ThreadingHTTPServer((host, port), handler)
@@ -281,22 +336,44 @@ def serve(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="anything-piano-server")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--host", default="127.0.0.1")
+    # En un hosting el puerto y la direccion no los elige uno: los impone la
+    # plataforma por variable de entorno, y un proceso que escuche en otro
+    # sitio se da por muerto y se reinicia en bucle.
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765))
+    parser.add_argument("--host", default=os.environ.get("HOST") or "127.0.0.1")
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("ANYTHING_PIANO_TOKEN") or "",
+        help=(
+            "llave compartida que toda peticion debe traer. Obligatoria si se "
+            "escucha fuera de localhost. Por variable: ANYTHING_PIANO_TOKEN."
+        ),
+    )
     parser.add_argument(
         "--allow-origin",
         action="append",
         default=[],
         metavar="ORIGEN",
         help=(
-            "origen admitido ademas de los locales, p.ej. http://mi-equipo:5173. "
-            "Se puede repetir."
+            "origen admitido ademas de los locales, p.ej. https://usuario.github.io. "
+            "Se puede repetir. Por variable: ANYTHING_PIANO_ORIGINS, separados por comas."
         ),
     )
     args = parser.parse_args(argv)
 
-    httpd = serve(args.port, args.host, allow_origins=tuple(args.allow_origin))
+    origenes = tuple(args.allow_origin) or tuple(
+        o.strip() for o in (os.environ.get("ANYTHING_PIANO_ORIGINS") or "").split(",") if o.strip()
+    )
+
+    try:
+        httpd = serve(args.port, args.host, allow_origins=origenes, token=args.token)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return 2
     print(f"escuchando en http://{args.host}:{args.port}")
+    print(f"llave: {'si' if args.token else 'no (solo local)'}")
+    if origenes:
+        print(f"origenes admitidos: {', '.join(origenes)}")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
