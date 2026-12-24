@@ -58,12 +58,18 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   const [stage, setStage] = useState<string | null>(null);
   const [nombreDeArchivo, setNombreDeArchivo] = useState<string | null>(null);
   /**
-   * Segundos que lleva corriendo la etapa actual.
+   * Segundos desde que arranco la importacion, no desde la etapa actual.
    *
    * Es lo que separa "va despacio" de "se colgo". Sin un numero que suba, una
-   * palabra fija en pantalla no dice nada: el reloj si.
+   * palabra fija en pantalla no dice nada: el reloj si. Por eso la cuenta no
+   * se reinicia al cambiar de etapa -- lo que importa es cuanto lleva uno
+   * esperando en total.
    */
   const [segundos, setSegundos] = useState(0);
+  const porcentaje = (() => {
+    const m = stage?.match(/(\d+)\s*%/);
+    return m ? Math.min(100, Number(m[1])) : null;
+  })();
   useEffect(() => {
     if (stage === null) {
       setSegundos(0);
@@ -338,10 +344,19 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
           segundos que lleva. Una palabra quieta no se distingue de algo
           colgado, que es justo lo que hay que poder distinguir. */}
       {stage ? (
-        <p className="progress" role="status" aria-live="polite">
-          <span className="spinner" aria-hidden="true" /> {stage}…
-          <span className="progress-tiempo">{segundos} s</span>
-        </p>
+        <div className="progress-caja" role="status" aria-live="polite">
+          <p className="progress">
+            <span className="spinner" aria-hidden="true" /> {stage}…
+            <span className="progress-tiempo">{segundos} s</span>
+          </p>
+          {/* Si la etapa trae un porcentaje, se dibuja: una barra que crece
+              dice "avanza" de un vistazo, sin leer. */}
+          {porcentaje === null ? null : (
+            <span className="progress-barra">
+              <span className="progress-relleno" style={{ width: `${porcentaje}%` }} />
+            </span>
+          )}
+        </div>
       ) : null}
       {error ? (
         <p className="notice notice-error" role="alert">

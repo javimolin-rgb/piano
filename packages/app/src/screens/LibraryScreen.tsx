@@ -42,6 +42,20 @@ function keyLabel(song: Song): string {
   return `${tonic} ${song.keyIsMinor ? "menor" : "mayor"}`;
 }
 
+/**
+ * Color de la portada, sacado de la tonalidad.
+ *
+ * Una transcripcion no trae caratula, y una fila de tarjetas grises se lee
+ * peor que una de colores: la vista distingue antes un tono que un titulo. Se
+ * usa la tonica porque es un dato real de la pieza, no un numero al azar: dos
+ * canciones en el mismo tono se parecen, que es justo lo que se quiere decir.
+ */
+function colorDeTono(song: Song): string {
+  const grados = (song.keyRoot * 30 + 200) % 360;
+  const sat = song.keyIsMinor ? 38 : 58;
+  return `linear-gradient(140deg, hsl(${grados} ${sat}% 34%), hsl(${(grados + 38) % 360} ${sat}% 18%))`;
+}
+
 function durationLabel(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = Math.round(seconds % 60);
@@ -87,8 +101,13 @@ export function LibraryScreen(props: LibraryScreenProps) {
               </button>
             ) : null}
             <button type="button" className="song-card" onClick={() => onOpen(song)}>
+              <span className="song-portada" style={{ background: colorDeTono(song) }} aria-hidden="true">
+                {keyLabel(song).split(" ")[0]}
+              </span>
               <h2>{song.meta.title}</h2>
-              {song.meta.artist ? <p className="song-artist">{song.meta.artist}</p> : null}
+              <p className="song-artist">
+                {song.meta.artist ?? "Sin interprete"} · {song.sections.length} partes
+              </p>
               {/* El avance solo aparece cuando hay algo que contar: un 0% en
                   cada tarjeta de una biblioteca nueva no informa, desanima. */}
               {(props.avance[song.meta.id] ?? 0) > 0 ? (
@@ -102,28 +121,18 @@ export function LibraryScreen(props: LibraryScreenProps) {
                   </span>
                 </p>
               ) : null}
-              <dl className="song-facts">
-                <div>
-                  <dt>Tono</dt>
-                  <dd>{keyLabel(song)}</dd>
-                </div>
-                <div>
-                  <dt>Tempo</dt>
-                  <dd>{Math.round(song.tempoBpm)} bpm</dd>
-                </div>
-                <div>
-                  <dt>Duracion</dt>
-                  <dd>{durationLabel(song.durationSec)}</dd>
-                </div>
-                <div>
-                  <dt>Secciones</dt>
-                  <dd>{song.sections.length}</dd>
-                </div>
-              </dl>
-              <p className="song-source">
-                {SOURCE_LABEL[song.meta.source.kind] ?? song.meta.source.kind}
-                {" · "}
-                {song.notes.length} notas
+              {/* Tono, tempo y duracion deciden si una pieza sirve hoy; la
+                  procedencia no es un adorno, porque una transcripcion
+                  automatica se equivoca y quien lo sabe lee distinto una nota
+                  rara. Van en linea, no en tabla: son etiquetas, no datos que
+                  se comparen entre tarjetas. */}
+              <p className="song-chips">
+                <span className="chip">{keyLabel(song)}</span>
+                <span className="chip">{Math.round(song.tempoBpm)} bpm</span>
+                <span className="chip">{durationLabel(song.durationSec)}</span>
+                <span className="chip chip-suave">
+                  {SOURCE_LABEL[song.meta.source.kind] ?? song.meta.source.kind}
+                </span>
               </p>
             </button>
           </li>
