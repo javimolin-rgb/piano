@@ -106,10 +106,10 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 317 pruebas
+npm install && npm run build && npm test     # 325 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
-cd services/transcription && pip install -e . && python -m pytest   # 90 pruebas
+cd services/transcription && pip install -e . && python -m pytest   # 98 pruebas
 python -m anything_piano.server               # el servicio, en el puerto 8765
 ```
 
@@ -378,6 +378,14 @@ publicado:
 3. «Desde un archivo»: se transcribe **en el propio dispositivo**, con
    porcentaje a la vista.
 4. La cancion queda guardada en IndexedDB y sigue ahi al recargar.
+
+Para que el enlace funcione tambien desde la tableta, el servicio tiene que ir
+por `https`: hay un contenedor y dos formas de ponerlo en linea en
+`services/transcription/README.md`. Lo primero que dice esa pagina, porque
+decide cual elegir, es que **desde una IP de centro de datos YouTube devuelve
+403 al bajar el audio** -- medido, no supuesto -- asi que un servicio en la
+nube vale para archivos y un tunel al propio ordenador vale tambien para
+enlaces.
 
 El catalogo de busqueda (MusicBrainz) admite una consulta por segundo y
 contesta `503` al pasarse. Por eso se busca al pulsar y no mientras se
