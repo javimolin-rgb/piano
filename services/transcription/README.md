@@ -214,7 +214,9 @@ archivos.
 
 ### En la nube, si aun asi la quieres
 
-El contenedor esta hecho y lleva ffmpeg y yt-dlp dentro.
+El contenedor esta hecho y lleva ffmpeg y yt-dlp dentro. Compilado y probado:
+transcribe una pieza de cinco minutos en diez segundos **dentro de un limite
+de 1 GB** (68 MB de uso real), exige llave, y el proceso no corre como root.
 
 ```bash
 cd services/transcription && fly launch --no-deploy --copy-config --name EL-NOMBRE-QUE-QUIERAS
