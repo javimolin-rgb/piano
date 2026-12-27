@@ -48,14 +48,38 @@ echo "app: $APP_URL"
 # en la cabecera Origin y lo que el servicio compara.
 ORIGEN="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(f"{p.scheme}://{p.netloc}")' "$APP_URL")"
 
-falta() { echo "falta '$1'. $2" >&2; exit 1; }
-command -v python3 >/dev/null || falta python3 "Instalalo desde python.org."
+# Los mensajes de error llevan el comando entero, con su directorio: quien
+# abre esto con un doble clic no tiene por que saber donde esta parado el
+# interprete de ordenes ni que escribir despues.
+AQUI="$(pwd)"
+falta() {
+  echo >&2
+  echo "  No puedo seguir: falta $1." >&2
+  echo >&2
+  echo "  $2" >&2
+  echo >&2
+  exit 1
+}
+
+command -v python3 >/dev/null \
+  || falta "Python" "Instalalo desde https://www.python.org/downloads/ y vuelve a intentarlo."
+
 python3 -c 'import numpy, scipy, soundfile' 2>/dev/null \
-  || falta "las dependencias de Python" "Ejecuta: pip install -e ."
-command -v cloudflared >/dev/null || falta cloudflared \
-  "En Mac: brew install cloudflared. En otros: https://github.com/cloudflare/cloudflared/releases"
-command -v ffmpeg >/dev/null || echo "aviso: sin ffmpeg solo se podran leer .wav. En Mac: brew install ffmpeg" >&2
-command -v yt-dlp >/dev/null || echo "aviso: sin yt-dlp no se podra importar por enlace. Instalalo: pip install yt-dlp" >&2
+  || falta "las dependencias de Python" "Copia y pega esto en una terminal:
+
+    cd \"$AQUI\" && python3 -m pip install -e ."
+
+command -v cloudflared >/dev/null \
+  || falta "cloudflared, que es lo que abre el tunel" "En Mac, copia y pega esto:
+
+    brew install cloudflared
+
+  En otros sistemas: https://github.com/cloudflare/cloudflared/releases"
+
+command -v ffmpeg >/dev/null \
+  || echo "  aviso: sin ffmpeg solo se podran leer .wav. En Mac: brew install ffmpeg" >&2
+command -v yt-dlp >/dev/null \
+  || echo "  aviso: sin yt-dlp no se podra importar por enlace. Instalalo: python3 -m pip install yt-dlp" >&2
 
 LLAVE="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
 PUERTO="${PUERTO:-8765}"
