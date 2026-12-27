@@ -92,6 +92,11 @@ export function classifyLink(url: string): SourceKind | null {
 }
 
 async function readError(response: Response): Promise<string> {
+  // El 401 se traduce aqui: el servicio dice "falta la llave", que es exacto
+  // desde su lado e inutil desde el del usuario, que si puso una.
+  if (response.status === 401) {
+    return "La llave del servicio no es correcta. Revisala en «Servicio de transcripcion».";
+  }
   try {
     const body = (await response.json()) as { error?: string };
     return body.error ?? `error ${response.status}`;

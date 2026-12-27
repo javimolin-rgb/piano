@@ -184,32 +184,58 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   );
 
   /**
-   * Comprueba que hay servicio al otro lado antes de confiarle una cancion.
+   * Comprueba que hay servicio al otro lado **y que la llave vale**.
    *
-   * Sin esto, la primera senal de que la URL esta mal llega despues de subir
-   * el audio y esperar. `/health` no pide llave, asi que distingue "no hay
-   * nadie ahi" de "la llave es otra", que son dos arreglos distintos.
+   * Sin esto, la primera senal de que algo esta mal llega despues de subir el
+   * audio y esperar. Son dos preguntas distintas con dos arreglos distintos,
+   * asi que se hacen las dos:
+   *
+   * - `/health` no pide llave, asi que responde "¿hay alguien ahi?".
+   * - `/jobs/<inventado>` si la pide: con la llave buena contesta 404 "no
+   *   existe ese trabajo", con una mala 401. Sondear solo `/health` decia
+   *   "Conectado" con la llave equivocada, que es la peor respuesta posible:
+   *   afirma que todo esta bien justo antes de fallar.
    */
   const probarServicio = useCallback(async () => {
     setEstadoServicio("Probando…");
+    const base = serviceUrl.replace(/\/$/, "");
+    let modelo: string | undefined;
     try {
-      const r = await fetch(`${serviceUrl.replace(/\/$/, "")}/health`, {
+      const r = await fetch(`${base}/health`, {
         signal: AbortSignal.timeout(PLAZO_DE_CONTACTO_MS),
       });
       if (!r.ok) {
         setEstadoServicio(`Contesta, pero con error ${r.status}.`);
         return;
       }
-      const datos = (await r.json()) as { model?: string };
-      setEstadoServicio(`Conectado${datos.model ? ` · ${datos.model}` : ""}.`);
+      modelo = ((await r.json()) as { model?: string }).model;
     } catch {
       setEstadoServicio(
         serviceIsReachable(serviceUrl)
           ? "No contesta. Comprueba la direccion y que este arrancado."
           : "Esta pagina va por https y esa direccion es http: el navegador no deja.",
       );
+      return;
     }
-  }, [serviceUrl]);
+
+    try {
+      const r = await fetch(`${base}/jobs/comprobacion-de-llave`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: AbortSignal.timeout(PLAZO_DE_CONTACTO_MS),
+      });
+      if (r.status === 401) {
+        setEstadoServicio(
+          token
+            ? "El servicio responde, pero la llave no es la suya."
+            : "El servicio responde y pide llave. Pegala aqui arriba.",
+        );
+        return;
+      }
+    } catch {
+      // Si la segunda pregunta no llega, la primera ya dijo que hay servicio.
+    }
+    setEstadoServicio(`Todo listo${modelo ? ` · ${modelo}` : ""}.`);
+  }, [serviceUrl, token]);
 
   const handleLink = useCallback(async () => {
     setError(null);
