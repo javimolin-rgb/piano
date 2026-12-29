@@ -680,3 +680,36 @@ canvas {
   color: #5a6472;
   background: rgba(90, 100, 114, 0.1);
 }
+
+/* -- Pantallas que se desplazan --------------------------------------
+
+   `html, body, #root` miden 100% con `overflow: hidden`, para que arrastrar
+   sobre el piano roll no mueva la pagina ni dispare el "tirar para recargar"
+   de Safari. La contrapartida es que ninguna pantalla se desplaza por su
+   cuenta: lo que no cabe se recorta y no hay gesto que lo alcance.
+
+   `.secciones` ya lo resolvia por su cuenta; estas tres no, y se notaba en
+   cuanto el contenido crecia: al buscar una cancion, los resultados quedaban
+   por debajo del borde y la pantalla parecia congelada. En la biblioteca
+   pasaba lo mismo en cuanto habia mas canciones de las que caben.
+
+   El reproductor queda fuera a proposito: es un escenario de altura fija y
+   ahi el desplazamiento es justo lo que no se quiere. */
+.library,
+.import,
+.calibration {
+  height: 100%;
+  overflow-y: auto;
+  /* Inercia al desplazar en iOS; sin esto el gesto se siente agarrotado. */
+  -webkit-overflow-scrolling: touch;
+  /* Que el rebote al final del listado no arrastre la pagina de debajo. */
+  overscroll-behavior: contain;
+}
+
+/* Sitio de sobra al final para que el ultimo elemento no quede pegado al
+   borde inferior ni debajo de la barra de inicio del iPad. */
+.library > :last-child,
+.import > :last-child,
+.calibration > :last-child {
+  margin-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+}
