@@ -64,10 +64,42 @@ export interface DetectorOptions {
    */
   attackDelaySec: number;
   /**
-   * Energia minima del fotograma (RMS) para molestarse en analizar.
-   * Por debajo, es silencio o ruido de fondo.
+   * Techo del umbral de ruido (RMS): el filtro nunca sera mas estricto que esto.
+   *
+   * Es un techo, no un valor fijo. El umbral de verdad se mide contra el ruido
+   * de fondo real (ver `noiseMargin`) y solo se usa este cuando sale mayor,
+   * de modo que el detector solo puede volverse mas sensible, nunca menos.
+   *
+   * Que fuera un valor fijo era el motivo por el que el microfono "no
+   * escuchaba": 0,002 de RMS es mucho para un iPad a dos metros de un piano
+   * acustico. Medido, por debajo de 0,0024 no se detectaba ni una nota, a
+   * ninguna altura, y sin decir nada -- ni un fallo, ni un aviso, solo
+   * silencio. Lo que recoge un microfono depende de la distancia, del aparato
+   * y de la pieza; un numero fijo no puede valer para todos.
    */
   noiseFloorRms: number;
+  /**
+   * Cuanto tiene que destacar un fotograma sobre el ruido de fondo medido.
+   *
+   * El fondo se estima en marcha, asi que el umbral se ajusta solo: en una
+   * habitacion callada baja hasta oir un piano tocado flojo, y en una ruidosa
+   * sube para no perseguir el ruido. 4 son 12 dB, que es donde un ataque de
+   * piano se separa del rumor de fondo sin pedir que se toque fuerte.
+   */
+  noiseMargin: number;
+  /**
+   * Suelo absoluto, por debajo del cual no se analiza pase lo que pase.
+   *
+   * Evita perseguir el ruido de cuantificacion cuando la entrada es silencio
+   * digital de verdad, que es el unico caso en que el fondo medido tiende a
+   * cero y el margen relativo dejaria de filtrar nada.
+   *
+   * 2e-5 esta justo por encima del ruido de cuantificacion de 16 bits (1,8e-5
+   * de RMS) y muy por debajo de cualquier sala real, que anda entre 1e-4 y
+   * 1e-3. Es decir: filtra el silencio de un fichero y no filtra nada de lo
+   * que recoge un microfono.
+   */
+  noiseFloorAbsolute: number;
   onset: Partial<OnsetOptions>;
   extraction: Partial<ExtractionOptions>;
 }
@@ -80,6 +112,8 @@ export const DEFAULT_DETECTOR_OPTIONS: DetectorOptions = {
   a4: 440,
   attackDelaySec: 0.16,
   noiseFloorRms: 0.002,
+  noiseMargin: 4,
+  noiseFloorAbsolute: 2e-5,
   onset: {},
   extraction: {},
 };
@@ -96,6 +130,24 @@ export const DEFAULT_DETECTOR_OPTIONS: DetectorOptions = {
  * se considera que la nota es grave y se pospone entera.
  */
 const LOW_ENERGY_RATIO = 0.5;
+
+/**
+ * Con que rapidez sigue al ruido de fondo cuando el nivel BAJA.
+ *
+ * Deprisa, porque una bajada es informacion fiable: si el fotograma esta mas
+ * flojo que el fondo que creiamos, el fondo era ese y no el otro.
+ */
+const FONDO_BAJADA = 0.3;
+
+/**
+ * Y cuando SUBE: muy despacio, que es lo que hace util la estimacion.
+ *
+ * Tocar sube el nivel medio, y si el fondo siguiera a las notas se perseguiria
+ * a si mismo hasta dejar de oirlas. A 0,0005 por fotograma la constante de
+ * tiempo es de unos veinte segundos: suficiente para adaptarse a otra sala o a
+ * que arranque un ventilador, demasiado lento para que lo mueva un pasaje.
+ */
+const FONDO_SUBIDA = 0.0005;
 
 export class MicrophoneNoteDetector {
   private readonly options: DetectorOptions;
@@ -120,6 +172,12 @@ export class MicrophoneNoteDetector {
   /** Muestras acumuladas desde el inicio; es el reloj del detector. */
   private samplesSeen = 0;
   private samplesSinceHop = 0;
+  /**
+   * Ruido de fondo estimado, en RMS. Arranca sin valor y lo toma del primer
+   * fotograma: empezar en cero haria que el umbral tardase en subir y el
+   * primer segundo de una sala ruidosa se llenase de notas inventadas.
+   */
+  private fondo: number | null = null;
   /** Ataques esperando a que pase el transitorio para analizarse. */
   private readonly pendingAttacks: Array<{
     atSample: number;
@@ -262,7 +320,8 @@ export class MicrophoneNoteDetector {
 
   /** Un fotograma: flujo espectral, deteccion de ataque y, si toca, altura. */
   private analyzeFrame(out: PlayedNote[]): void {
-    const { fftSize, sampleRate, noiseFloorRms } = this.options;
+    const { fftSize, sampleRate, noiseFloorRms, noiseMargin, noiseFloorAbsolute } =
+      this.options;
     // Margen extra para que la instantanea no roce el ataque.
     const preRollSamples = Math.round(0.02 * sampleRate);
 
@@ -274,6 +333,28 @@ export class MicrophoneNoteDetector {
       this.frameBuffer[i] = sample * this.window[i]!;
     }
     const rms = Math.sqrt(sumSq / fftSize);
+
+    // Se sigue al ruido de fondo con dos velocidades distintas: ver
+    // FONDO_BAJADA y FONDO_SUBIDA. Se actualiza en todos los fotogramas, antes
+    // de decidir nada, para que el umbral del fotograma actual ya cuente con el.
+    this.fondo = this.fondo === null
+      ? rms
+      : this.fondo + (rms - this.fondo) * (rms < this.fondo ? FONDO_BAJADA : FONDO_SUBIDA);
+
+    // El umbral: destacar sobre el fondo medido, con un suelo absoluto debajo
+    // y el valor de siempre como techo. Acotarlo por arriba es lo que hace que
+    // este cambio solo pueda anadir sensibilidad: donde antes se oia, se sigue
+    // oyendo igual.
+    //
+    // Se usa en los TRES sitios que filtran por nivel, y eso importa: el
+    // ataque, la primera pasada y la del grave. Arreglar solo el primero no
+    // cambiaba nada medible -- los ataques pasaban y las notas se caian
+    // calladas en la resolucion, que es justo el sintoma que se venia a
+    // arreglar.
+    const umbralDeRuido = Math.min(
+      noiseFloorRms,
+      Math.max(noiseFloorAbsolute, this.fondo * noiseMargin),
+    );
 
     const mag = this.fft.magnitudeSpectrum(this.frameBuffer);
     this.spectrum.set(mag.subarray(0, this.spectrum.length));
@@ -292,7 +373,7 @@ export class MicrophoneNoteDetector {
     const onset = this.onsetDetector.push(flux);
     // El umbral de ruido sigue decidiendo si el ataque se convierte en nota:
     // sirve para no perseguir ataques en el silencio, no para cegar la mediana.
-    if (onset && rms >= noiseFloorRms) {
+    if (onset && rms >= umbralDeRuido) {
       // El instante del ataque se corrige al centro de la ventana que lo
       // contenia: la ventana de Hann centra su masa ahi, de modo que el evento
       // sonoro ocurrio aproximadamente medio ventana antes del final del
@@ -356,7 +437,7 @@ export class MicrophoneNoteDetector {
           !attack.flush &&
           ready > 0 &&
           this.pitch.lowEnergyRatio(ready, attack.before) >= LOW_ENERGY_RATIO;
-        if (rms >= noiseFloorRms && !esGrave) {
+        if (rms >= umbralDeRuido && !esGrave) {
           out.push(
             ...this.identify(attack.timeSec, rms, attack.before, { min: ready, delaySamples }),
           );
@@ -369,7 +450,7 @@ export class MicrophoneNoteDetector {
 
       if (!done && attack.firstDone && attack.bassAtSample <= this.samplesSeen) {
         const ready = this.pitch.readyKey(this.currentTimeSec - attack.timeSec);
-        if (rms >= noiseFloorRms && ready < attack.resolvedUpTo) {
+        if (rms >= umbralDeRuido && ready < attack.resolvedUpTo) {
           const max = Number.isFinite(attack.resolvedUpTo)
             ? attack.resolvedUpTo - 1
             : Number.POSITIVE_INFINITY;

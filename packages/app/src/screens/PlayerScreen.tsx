@@ -28,6 +28,7 @@ import {
 import { Controls } from "../components/Controls";
 import { Hud } from "../components/Hud";
 import { Keyboard } from "../components/Keyboard";
+import { AvisoDeMicrofono } from "../components/AvisoDeMicrofono";
 import { PianoRoll } from "../components/PianoRoll";
 import { usePracticeEngine } from "../hooks/usePracticeEngine";
 import { useNoteInput } from "../hooks/useNoteInput";
@@ -362,6 +363,10 @@ export function PlayerScreen(props: PlayerScreenProps) {
         </p>
       ) : null}
       {input.status.micError ? <p className="notice">{input.status.micError}</p> : null}
+      <AvisoDeMicrofono
+        activo={input.status.micActive && !input.status.micError}
+        nivel={input.status.micLevel}
+      />
 
       <main className="player-stage">
         <PianoRoll

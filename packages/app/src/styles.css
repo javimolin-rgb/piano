@@ -645,3 +645,38 @@ canvas {
 }
 
 .notice-ok { border-left: 3px solid var(--ok); }
+
+/* Aviso de microfono: lo que antes era silencio sin explicacion. */
+.mic-aviso {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: 0.7rem;
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+.mic-punto {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mic-aviso-bien {
+  color: #2f8f5b;
+  background: rgba(47, 143, 91, 0.1);
+}
+.mic-aviso-flojo {
+  color: #9a6b12;
+  background: rgba(154, 107, 18, 0.12);
+}
+.mic-aviso-nada {
+  color: #a33a3a;
+  background: rgba(163, 58, 58, 0.12);
+}
+.mic-aviso-espera {
+  color: #5a6472;
+  background: rgba(90, 100, 114, 0.1);
+}

@@ -274,11 +274,20 @@ export function useNoteInput(options: NoteInputOptions) {
           for (let i = 0; i < block.length; i += 1) sumSquares += block[i]! * block[i]!;
           levelAccumulator += Math.sqrt(sumSquares / Math.max(1, block.length));
           levelCount += 1;
-          if (levelCount >= 8) {
+          // Cada cuantos bloques se publica. A 48 kHz llegan 375 bloques de 128
+          // por segundo, asi que 32 son unas doce publicaciones por segundo:
+          // bastante para que el indicador se vea vivo y poco para que el
+          // repintado estorbe al audio.
+          if (levelCount >= 32) {
             const level = Math.min(1, (levelAccumulator / levelCount) * 6);
             levelAccumulator = 0;
             levelCount = 0;
-            setStatus((prev) => (Math.abs(prev.micLevel - level) > 0.02
+            // El margen para publicar tiene que ser MAS FINO que los niveles
+            // que se quieren distinguir. Estaba en 0,02, y eso dejaba ciego
+            // justo el caso que importa: un piano tocado flojo da un nivel de
+            // 0,012, nunca cruzaba el margen y el indicador se quedaba a cero
+            // para siempre. Desde fuera se veia como "el microfono no oye".
+            setStatus((prev) => (Math.abs(prev.micLevel - level) > 0.002
               ? { ...prev, micLevel: level }
               : prev));
           }

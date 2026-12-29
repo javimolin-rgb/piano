@@ -6,7 +6,11 @@ import { midiToFreq, InputSource } from "@anything-piano/core";
 import { FFT, hannWindow, parabolicOffset } from "../dist/fft.js";
 import { extractPitches, computeSalience, partialFrequency } from "../dist/polyphonic.js";
 import { pickOnsets, spectralFlux, StreamingOnsetDetector } from "../dist/onset.js";
-import { MicrophoneNoteDetector, rmsToVelocity } from "../dist/detector.js";
+import {
+  MicrophoneNoteDetector,
+  rmsToVelocity,
+  DEFAULT_DETECTOR_OPTIONS,
+} from "../dist/detector.js";
 import { parseMidiMessage, MidiKeyboardBridge } from "../dist/midi.js";
 import { estimateLatency, estimateTuning } from "../dist/calibration.js";
 import { synthesizeNote, synthesizeMix, whiteNoise } from "../dist/synth.js";
@@ -611,5 +615,83 @@ describe("sintetizador", () => {
   test("el ruido es reproducible", () => {
     assert.deepEqual(Array.from(whiteNoise(10, 0.1, 42)), Array.from(whiteNoise(10, 0.1, 42)));
     assert.notDeepEqual(Array.from(whiteNoise(10, 0.1, 1)), Array.from(whiteNoise(10, 0.1, 2)));
+  });
+});
+
+describe("el microfono oye un piano tocado flojo", () => {
+  const SR = 48000;
+  const SECUENCIA = [60, 64, 67, 72];
+
+  /** La pieza de siempre, a un volumen dado y con ruido de sala encima. */
+  function comoUnMicrofono(ganancia: number, ruido: number): Float32Array {
+    const base = synthesizeMix(
+      SECUENCIA.map((midi, i) => ({ midi, atSec: 0.5 + i * 0.5, durationSec: 0.45 })),
+      0.5 + SECUENCIA.length * 0.5 + 0.3,
+      { sampleRate: SR },
+    );
+    const salida = new Float32Array(base.length);
+    // Ruido sordo y reproducible: el mismo en cada ejecucion, para que una
+    // prueba de sensibilidad no falle una vez de cada veinte.
+    let semilla = 12345;
+    const aleatorio = (): number => {
+      semilla = (semilla * 1103515245 + 12345) & 0x7fffffff;
+      return semilla / 0x7fffffff;
+    };
+    for (let i = 0; i < base.length; i += 1) {
+      salida[i] = base[i]! * ganancia + (aleatorio() * 2 - 1) * ruido;
+    }
+    return salida;
+  }
+
+  /** Tal y como lo construye la app: sin tocar los umbrales. */
+  function alturasOidas(audio: Float32Array): number[] {
+    const det = new MicrophoneNoteDetector({ sampleRate: SR, a4: 440 });
+    const notas: number[] = [];
+    for (let i = 0; i + 128 <= audio.length; i += 128) {
+      for (const n of det.process(audio.subarray(i, i + 128))) notas.push(n.midi);
+    }
+    return [...new Set(notas)];
+  }
+
+  /**
+   * El fallo que motivo todo esto: el umbral de ruido era una constante, y un
+   * iPad a un par de metros de un piano acustico queda por debajo. No fallaba:
+   * se callaba, que es peor. Medido, el corte estaba en 0,024 de RMS; a 0,005
+   * de ganancia no se oia absolutamente nada, a ninguna altura.
+   */
+  test("un piano flojo en una sala normal se oye entero", () => {
+    for (const ganancia of [0.3, 0.1, 0.03, 0.01, 0.005]) {
+      const oidas = alturasOidas(comoUnMicrofono(ganancia, 1e-4));
+      for (const esperada of SECUENCIA) {
+        assert.ok(
+          oidas.includes(esperada),
+          `a ganancia ${ganancia} falta ${esperada}; se oyo ${oidas.join(",") || "nada"}`,
+        );
+      }
+    }
+  });
+
+  test("bajar el umbral no hace que el detector persiga ruido", () => {
+    const silencio = new Float32Array(SR * 2);
+    assert.equal(alturasOidas(silencio).length, 0, "detecto algo en silencio digital");
+
+    for (const nivel of [1e-3, 0.02]) {
+      const ruido = new Float32Array(SR * 2);
+      let semilla = 999;
+      for (let i = 0; i < ruido.length; i += 1) {
+        semilla = (semilla * 1103515245 + 12345) & 0x7fffffff;
+        ruido[i] = (semilla / 0x7fffffff - 0.5) * 2 * nivel;
+      }
+      assert.equal(alturasOidas(ruido).length, 0, `detecto notas en ruido de nivel ${nivel}`);
+    }
+  });
+
+  test("el umbral se adapta hacia abajo, nunca hacia arriba", () => {
+    // El techo es el valor de siempre: donde antes se oia, se sigue oyendo.
+    assert.equal(DEFAULT_DETECTOR_OPTIONS.noiseFloorRms, 0.002);
+    assert.ok(
+      DEFAULT_DETECTOR_OPTIONS.noiseFloorAbsolute < DEFAULT_DETECTOR_OPTIONS.noiseFloorRms,
+      "el suelo absoluto tiene que quedar por debajo del techo",
+    );
   });
 });
