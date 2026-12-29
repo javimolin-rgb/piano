@@ -362,6 +362,23 @@ Esto es una recreacion de la **estructura y el funcionamiento**, no una copia:
 - Los limites medidos estan escritos donde se ven, con una prueba que los fija
   para que se note si cambian.
 
+## Si el microfono no oye
+
+El umbral de ruido se mide contra el fondo de la sala, no contra una constante,
+asi que se adapta al sitio y al aparato. Medido con una pieza de cuatro notas a
+48 kHz y ruido de sala de 1e-4: antes no se detectaba **nada** por debajo de
+0,024 de RMS; ahora se detectan las cuatro hasta 0,0005, unas seis veces mas
+flojo, sin que aparezca ni una nota falsa en silencio ni en ruido de 0,02.
+
+Era una constante en tres sitios, no en uno: el ataque, la primera pasada y la
+del grave. Cambiar solo el primero no mueve ni una medida, porque los ataques
+pasan y las notas se caen calladas al resolverse.
+
+Y si aun asi no llega, la pantalla de tocar lo dice en vez de callarse:
+«Escuchando…» mientras abre, «Te oigo muy flojo. Acerca la tableta al piano» o
+«No oigo nada. Mira que el microfono no este tapado». Quedarse en silencio era
+indistinguible de estar rota.
+
 ## Lo que no se puede hacer desde la tableta, y por que
 
 La pagina va por `https` y el servicio de transcripcion escucha en
