@@ -22,11 +22,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  buildSong,
+import { buildSong,
   SourceKind,
-  type Song,
-} from "@anything-piano/core";
+  type Song, parseMidiFile, MidiFileError } from "@anything-piano/core";
 import {
   classifyLink,
   PLAZO_DE_CONTACTO_MS,
@@ -58,6 +56,26 @@ const SOURCE_FOR_KIND: Record<string, SourceKind> = {
   tiktok: SourceKind.TikTok,
   instagram: SourceKind.Instagram,
 };
+
+/**
+ * Un MIDI empieza siempre por "MThd". Mirarlo evita dos errores molestos: un
+ * .mid que en realidad es un mp3 renombrado, y -- mucho mas frecuente -- un
+ * MIDI de verdad que llega con otra extension o sin ninguna.
+ */
+async function pareceMidi(file: File): Promise<boolean> {
+  try {
+    const cabecera = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    return (
+      cabecera.length === 4 &&
+      cabecera[0] === 0x4d &&
+      cabecera[1] === 0x54 &&
+      cabecera[2] === 0x68 &&
+      cabecera[3] === 0x64
+    );
+  } catch {
+    return /\.midi?$/i.test(file.name);
+  }
+}
 
 export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   const [link, setLink] = useState("");
@@ -111,6 +129,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
   );
   const [estadoServicio, setEstadoServicio] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const midiRef = useRef<HTMLInputElement | null>(null);
 
   const finish = useCallback(
     (
@@ -133,11 +152,50 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
     [onImported],
   );
 
+  /**
+   * Un MIDI no se transcribe: ya trae las notas.
+   *
+   * Es la unica via de importar que no necesita nada mas que la tableta --
+   * ni servicio, ni ordenador encendido, ni tunel -- porque no hay audio que
+   * analizar: la altura y la duracion de cada nota estan escritas en el
+   * fichero. Por eso tampoco se equivoca nunca de nota.
+   */
+  const handleMidi = useCallback(
+    async (file: File) => {
+      setError(null);
+      setNombreDeArchivo(file.name);
+      setStage("Leyendo el MIDI");
+      try {
+        const datos = new Uint8Array(await file.arrayBuffer());
+        const { transcription, info } = parseMidiFile(datos);
+        // El nombre que el fichero se da a si mismo suele ser mejor que el del
+        // archivo, que a menudo es un codigo de descarga.
+        const title = info.nombre ?? file.name.replace(/\.[^.]+$/, "");
+        finish(transcription, title, SourceKind.Midi, file.name);
+      } catch (caught) {
+        setStage(null);
+        setError(
+          caught instanceof MidiFileError
+            ? `No se pudo leer el MIDI: ${caught.message}.`
+            : "No se pudo leer el MIDI.",
+        );
+      }
+    },
+    [finish],
+  );
+
   const handleFile = useCallback(
     async (file: File) => {
       setError(null);
       const title = file.name.replace(/\.[^.]+$/, "");
       setNombreDeArchivo(file.name);
+      // Se mira el contenido, no solo la extension: un MIDI descargado llega a
+      // veces como .bin o sin nada, y mandarlo al transcriptor de audio solo
+      // daria un error que no explica nada.
+      if (await pareceMidi(file)) {
+        await handleMidi(file);
+        return;
+      }
       try {
         if (!serviceIsReachable(serviceUrl)) throw new Error("sin servicio alcanzable");
         const transcription = await transcribeFile(file, {
@@ -180,7 +238,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
         );
       }
     },
-    [finish, serviceUrl, token],
+    [finish, handleMidi, serviceUrl, token],
   );
 
   /**
@@ -345,6 +403,35 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
       <section className="import-panel">
         <div className="import-panel-cabeza">
           <span className="import-icono" aria-hidden="true">
+            𝅘𝅥
+          </span>
+          <div>
+            <h2>Desde un MIDI</h2>
+            <p>
+              Las notas exactas, sin transcribir nada. No necesita servicio ni
+              ordenador: se lee aqui mismo.
+            </p>
+          </div>
+        </div>
+        <input
+          ref={midiRef}
+          className="visualmente-oculto"
+          type="file"
+          accept=".mid,.midi,audio/midi,audio/x-midi"
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void handleMidi(file);
+          }}
+        />
+        <button type="button" disabled={busy} onClick={() => midiRef.current?.click()}>
+          Elegir MIDI
+        </button>
+      </section>
+
+      <section className="import-panel">
+        <div className="import-panel-cabeza">
+          <span className="import-icono" aria-hidden="true">
             ♪
           </span>
           <div>
@@ -359,7 +446,7 @@ export function ImportScreen({ onImported, onCancel }: ImportScreenProps) {
           ref={fileRef}
           className="visualmente-oculto"
           type="file"
-          accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
+          accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.mid,.midi,audio/midi"
           disabled={busy}
           onChange={(event) => {
             const file = event.target.files?.[0];

@@ -11,3 +11,4 @@ export * from "./arrangement.js";
 export * from "./matcher.js";
 export * from "./practice.js";
 export * from "./build-song.js";
+export * from "./midi-file.js";

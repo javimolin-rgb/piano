@@ -106,7 +106,7 @@ cosa.
 | `services/transcription` | El servicio de transcripcion en Python: de una grabacion a notas. |
 
 ```bash
-npm install && npm run build && npm test     # 332 pruebas
+npm install && npm run build && npm test     # 345 pruebas
 npm run dev                                   # la app en http://localhost:5173
 
 cd services/transcription && pip install -e . && python -m pytest   # 103 pruebas
@@ -361,6 +361,33 @@ Esto es una recreacion de la **estructura y el funcionamiento**, no una copia:
   de verdad.
 - Los limites medidos estan escritos donde se ven, con una prueba que los fija
   para que se note si cambian.
+
+## Importar un MIDI propio
+
+Es la via mas exacta y la unica que no necesita nada mas que la tableta: un
+MIDI ya trae la altura y la duracion de cada nota escritas, asi que no hay nada
+que transcribir ni en lo que equivocarse. Ni servicio, ni ordenador encendido,
+ni tunel.
+
+El lector esta escrito a mano en `packages/core/src/midi-file.ts`, sin
+dependencias. Entiende los formatos 0, 1 y 2, el estado heredado (eventos que
+omiten su byte de estado, comunisimos en pasajes rapidos), los cambios de tempo
+a mitad de pieza, la division SMPTE, el pedal de resonancia, la armadura y el
+nombre de la pista, que se usa como titulo. Descarta el canal 10, que es
+percusion. Una nota que el fichero nunca suelta se cierra al final de su pista
+en vez de perderse.
+
+Lo que saca se comprobo nota por nota contra `mido`, una implementacion
+independiente, en ficheros de formato 0 y 1, con cambios de tempo, acordes a
+dos manos, pedal y percusion: coincide en altura, instante, duracion y
+velocidad. Los casos que `mido` no genera -- estado heredado, nota sin soltar,
+tecla repetida antes de soltarla, division SMPTE -- se construyen byte a byte
+en las pruebas.
+
+Desde ahi sigue por la tuberia de siempre, asi que separa manos, parte la pieza
+y calcula digitacion igual que una transcripcion. Se reconoce por el contenido
+("MThd"), no por la extension, de modo que un MIDI descargado con otro nombre
+tambien entra.
 
 ## Si el microfono no oye
 
